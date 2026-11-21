@@ -1,8 +1,7 @@
-#ifndef __SCIM_STRING_VIEW_H__
-#define __SCIM_STRING_VIEW_H__
+#pragma once
 
 
-#include <gdk/gdk.h>
+#include <gtk/gtk.h>
 #include <pango/pango.h>
 
 G_BEGIN_DECLS
@@ -28,8 +27,6 @@ struct _ScimStringView
   guint16      text_max_length;
 
   /*< private >*/
-  GdkWindow   *text_area;
-  
   gint         current_pos;
   
   PangoLayout *cached_layout;
@@ -134,7 +131,6 @@ PangoAttrList *scim_string_view_get_attributes   (ScimStringView *entry);
 
 G_END_DECLS
 
-#endif /* __scim_string_view_H__ */
 /*
 vi:ts=4:nowrap:ai:expandtab
 */

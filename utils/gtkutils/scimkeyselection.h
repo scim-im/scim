@@ -1,5 +1,4 @@
-#ifndef __SCIM_KEY_SELECTION_H__
-#define __SCIM_KEY_SELECTION_H__
+#pragma once
 
 #include <gtk/gtk.h>
 #include <scim.h>
@@ -28,7 +27,7 @@ typedef struct _ScimKeySelectionDialogClass  ScimKeySelectionDialogClass;
 
 struct _ScimKeySelection
 {
-    GtkVBox  vbox;
+    GtkBox  vbox;
 
     GtkWidget *toggle_ctrl;
     GtkWidget *toggle_alt;
@@ -40,32 +39,37 @@ struct _ScimKeySelection
     GtkWidget *toggle_release;
     GtkWidget *key_code;
 
-    GtkWidget        *list_view;
-    GtkTreeSelection *list_selection;
-    GtkListStore     *list_model;
+    GtkWidget          *list_view;
+    // Owned by list_view, which holds the selection, which holds the model.
+    GtkSingleSelection *list_selection;
+    GtkStringList      *list_model;
 
     gchar            *keys;
 };
 
 struct _ScimKeySelectionClass
 {
-    GtkVBoxClass parent_class;
+    GtkBoxClass parent_class;
 
     void (*changed) (ScimKeySelection *keyselection);
 };
 
+// What the dialog reports through its "response" signal. Its own values, not
+// GtkResponseType: that enum lives in gtk/deprecated/gtkdialog.h, which is
+// exactly what this widget stopped deriving from.
+enum
+{
+    SCIM_KEY_SELECTION_RESPONSE_CANCEL = 0,
+    SCIM_KEY_SELECTION_RESPONSE_OK     = 1
+};
+
 struct _ScimKeySelectionDialog
 {
-    GtkDialog parent_instance;
+    GtkWindow parent_instance;
 
     GtkWidget *keysel;
 
-#if GTK_CHECK_VERSION(3, 0, 0)
     GtkWidget *content_area;
-#else
-    GtkWidget *main_vbox;
-#endif
-    GtkWidget *action_area;
 
     GtkWidget *ok_button;
     GtkWidget *cancel_button;
@@ -73,7 +77,9 @@ struct _ScimKeySelectionDialog
 
 struct _ScimKeySelectionDialogClass
 {
-    GtkDialogClass parent_class;
+    GtkWindowClass parent_class;
+
+    void (*response) (ScimKeySelectionDialog *dialog, gint response_id);
 
     /* Padding for future expansion */
     void (*_gtk_reserved1) (void);
@@ -103,8 +109,6 @@ void                  scim_key_selection_dialog_set_keys (ScimKeySelectionDialog
 const gchar* scim_key_selection_dialog_get_keys (ScimKeySelectionDialog *ksd);
 
 G_END_DECLS
-
-#endif /* __GTK_KEY_SELECTION_H__ */
 
 /*
 vi:ts=4:nowrap:ai:expandtab

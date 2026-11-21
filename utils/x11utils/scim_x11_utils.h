@@ -22,8 +22,7 @@
  * $Id: scim_x11_utils.h,v 1.1 2005/05/11 09:52:11 suzhe Exp $
  */
 
-#ifndef __SCIM_X11_UTILS_H__
-#define __SCIM_X11_UTILS_H__
+#pragma once
 
 #define Uses_SCIM_EVENT
 #include <scim.h>
@@ -48,5 +47,3 @@ scim::uint16 scim_x11_keymask_x11_to_scim (Display *display, unsigned int xkeyst
  * @brief Translate scim key mask to X11 key state.
  */
 unsigned int scim_x11_keymask_scim_to_x11 (Display *display, scim::uint16 scimkeymask);
-
-#endif
