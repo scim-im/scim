@@ -29,8 +29,7 @@
  * $Id: scim_backend.h,v 1.26 2005/10/06 18:02:06 liuspider Exp $
  */
 
-#ifndef __SCIM_BACKEND_H
-#define __SCIM_BACKEND_H
+#pragma once
 
 namespace scim {
 
@@ -169,6 +168,8 @@ protected:
 
     bool add_factory (const IMEngineFactoryPointer &factory);
 
+    bool remove_factory (const String &uuid);
+
     void clear ();
 };
 
@@ -198,11 +199,37 @@ public:
                    const std::vector<String> &modules);
 
     virtual ~CommonBackEnd ();
+
+    /**
+     * @brief Re-apply the disabled IMEngine factory list.
+     *
+     * Reloads the global config from disk (picking up changes made by another
+     * process, e.g. scim-setup), then reconciles the loaded factories with the
+     * fresh /DisabledIMEngineFactories list: factories that became disabled are
+     * dropped, and factories that became enabled are (re)loaded from their
+     * IMEngine module -- including modules that were unloaded at startup
+     * because all of their factories were disabled.
+     *
+     * Existing IMEngine instances are not affected; the change takes effect for
+     * subsequently created instances.
+     */
+    void reload_disabled_factories ();
+
+    /**
+     * @brief Re-apply the filter configuration to loaded factories.
+     *
+     * Filters are wrapped around a factory when it is created, so a changed
+     * /Filter/FilteredIMEngines list otherwise only affects factories loaded
+     * afterwards. This rebuilds the filter chain of every loaded factory from
+     * the current configuration.
+     *
+     * Existing IMEngine instances are not affected; the change takes effect for
+     * subsequently created instances.
+     */
+    void reload_filters ();
 };
 
 } // namespace scim
-
-#endif //__SCIM_BACKEND_H
 
 /*
 vi:ts=4:nowrap:ai:expandtab

@@ -27,8 +27,7 @@
  * $Id: scim_config_path.h,v 1.35 2005/06/26 16:35:33 suzhe Exp $
  */
 
-#ifndef __SCIM_CONFIG_PATH_H
-#define __SCIM_CONFIG_PATH_H
+#pragma once
 
 namespace scim {
 /**
@@ -43,6 +42,12 @@ namespace scim {
 #define SCIM_CONFIG_FRONTEND_ON_THE_SPOT                            "/FrontEnd/OnTheSpot"
 #define SCIM_CONFIG_FRONTEND_SHARED_INPUT_METHOD                    "/FrontEnd/SharedInputMethod"
 #define SCIM_CONFIG_FRONTEND_IM_OPENED_BY_DEFAULT                   "/FrontEnd/IMOpenedByDefault"
+
+// What the user last did, kept apart from configuration: keys under /State/
+// go to the state file and never re-stamp the config file. The /State/ key
+// is read first; the config key above it, if set, is the default.
+#define SCIM_STATE_DEFAULT_IMENGINE_FACTORY                         "/State/DefaultIMEngineFactory"
+#define SCIM_STATE_FRONTEND_IM_OPENED_BY_DEFAULT                    "/State/FrontEnd/IMOpenedByDefault"
 
 #define SCIM_CONFIG_HOTKEYS_FRONTEND                                "/Hotkeys/FrontEnd"
 #define SCIM_CONFIG_HOTKEYS_FRONTEND_TRIGGER                        "/Hotkeys/FrontEnd/Trigger"
@@ -75,8 +80,6 @@ namespace scim {
 
 } // namespace scim
 
-#endif //__SCIM_CONFIG_PATH_H
 /*
 vi:ts=4:nowrap:ai:expandtab
 */
-

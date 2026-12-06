@@ -31,8 +31,7 @@
  * $Id: scim_panel_agent.h,v 1.2 2005/06/11 14:50:31 suzhe Exp $
  */
 
-#ifndef __SCIM_PANEL_AGENT_H
-#define __SCIM_PANEL_AGENT_H
+#pragma once
 
 #include <scim_panel_common.h>
 
@@ -121,6 +120,9 @@ public:
      *
      * @return true if the PanelAgent is initialized correctly and ready to run.
      */
+    /* @param display Display on which helper GUIs should be launched. It has
+     * no part in the panel socket address, which is derived per session by
+     * scim_get_default_panel_socket_address(). */
     bool initialize (const String &config, const String &display, bool resident = false);
 
     /**
@@ -495,9 +497,6 @@ public:
 
 } // namespace scim
 
-#endif //__SCIM_PANEL_AGENT_H
-
 /*
 vi:ts=4:nowrap:ai:expandtab
 */
-

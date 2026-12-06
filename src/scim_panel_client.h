@@ -31,8 +31,7 @@
  * $Id: scim_panel_client.h,v 1.4 2005/06/26 16:35:33 suzhe Exp $
  */
 
-#ifndef __SCIM_PANEL_CLIENT_H
-#define __SCIM_PANEL_CLIENT_H
+#pragma once
 
 #include <scim_panel_common.h>
 
@@ -95,14 +94,32 @@ public:
      *
      * This method would try to launch the panel daemon and make connection again,
      * if the connection could not be established successfully.
-     * So this method should always success, unless the panel could not be started on
-     * the certain display.
+     * So this method should always success, unless the panel could not be started.
      *
      * @param config  The config module name which should be used by launching the panel daemon.
-     * @param display The display name which the panel daemon should run on.
      * @return The id of the socket connection, -1 means connection is failed.
      */
-    int  open_connection        (const String &config, const String &display);
+    int  open_connection        (const String &config);
+
+    /**
+     * @brief Connect to a Panel only if one is already listening.
+     *
+     * Unlike PanelClient::open_connection(), this neither launches a panel nor
+     * waits for one, so it suits a FrontEnd that must keep serving its event
+     * loop: call PanelClient::launch_panel() once, then retry this from the
+     * loop until it succeeds or the FrontEnd gives up.
+     *
+     * @return The id of the socket connection, -1 if no panel answered.
+     */
+    int  try_open_connection    ();
+
+    /**
+     * @brief Start a Panel daemon in the background, which exits again when
+     * its last client goes.
+     *
+     * @param config  The config module name which the panel should use.
+     */
+    void launch_panel           (const String &config) const;
 
     /**
      * @brief Close the connection to Panel.
@@ -319,9 +336,6 @@ public:
 
 } // namespace scim
 
-#endif //__SCIM_PANEL_CLIENT_H
-
 /*
 vi:ts=4:nowrap:ai:expandtab
 */
-

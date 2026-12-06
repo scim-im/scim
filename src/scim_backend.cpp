@@ -29,19 +29,14 @@
 #define Uses_SCIM_IMENGINE_MODULE
 #define Uses_SCIM_CONFIG_PATH
 #define Uses_STL_ALGORITHM
+#include <set>
 #include "scim_private.h"
 #include "scim.h"
 #include "scim_stl_map.h"
 
 namespace scim {
 
-#if SCIM_USE_STL_EXT_HASH_MAP
-typedef __gnu_cxx::hash_map <String, IMEngineFactoryPointer, scim_hash_string >     IMEngineFactoryRepository;
-#elif SCIM_USE_STL_HASH_MAP
-typedef std::hash_map <String, IMEngineFactoryPointer, scim_hash_string >           IMEngineFactoryRepository;
-#else
-typedef std::map <String, IMEngineFactoryPointer>                                   IMEngineFactoryRepository;
-#endif
+typedef scim_map <String, IMEngineFactoryPointer>                         IMEngineFactoryRepository;
 
 typedef std::vector <IMEngineFactoryPointer>                                        IMEngineFactoryPointerVector;
 
@@ -192,9 +187,12 @@ public:
 
             String def_uuid;
             
-            def_uuid = m_config->read (String (SCIM_CONFIG_DEFAULT_IMENGINE_FACTORY) +
+            // The engine last used for this language, else a configured one.
+            def_uuid = m_config->read (String (SCIM_STATE_DEFAULT_IMENGINE_FACTORY) +
                                        String ("/") + language,
-                                       String (""));
+                       m_config->read (String (SCIM_CONFIG_DEFAULT_IMENGINE_FACTORY) +
+                                       String ("/") + language,
+                                       String ("")));
 
             // Match by Normalized language exactly.
             for (it = factories.begin (); it != factories.end (); ++it) {
@@ -227,7 +225,7 @@ public:
             IMEngineFactoryPointerVector::iterator it;
             for (it = factories.begin (); it != factories.end (); ++it) {
                 if ((*it)->get_uuid () == uuid) {
-                    m_config->write (String (SCIM_CONFIG_DEFAULT_IMENGINE_FACTORY) + String ("/") + language, uuid);
+                    m_config->write (String (SCIM_STATE_DEFAULT_IMENGINE_FACTORY) + String ("/") + language, uuid);
                     return;
                 }
             }
@@ -305,6 +303,18 @@ public:
         return false;
     }
 
+    bool remove_factory (const String &uuid)
+    {
+        IMEngineFactoryRepository::iterator it = m_factory_repository.find (uuid);
+
+        if (it != m_factory_repository.end ()) {
+            m_factory_repository.erase (it);
+            return true;
+        }
+
+        return false;
+    }
+
 private:
     void sort_factories (std::vector<IMEngineFactoryPointer> &factories) const
     {
@@ -376,6 +386,12 @@ BackEndBase::add_factory (const IMEngineFactoryPointer &factory)
     return m_impl->add_factory (factory);
 }
 
+bool
+BackEndBase::remove_factory (const String &uuid)
+{
+    return m_impl->remove_factory (uuid);
+}
+
 void
 BackEndBase::clear ()
 {
@@ -386,9 +402,37 @@ BackEndBase::clear ()
 struct CommonBackEnd::CommonBackEndImpl {
     IMEngineModule      *m_engine_modules;
     FilterManager       *m_filter_manager;
+    ConfigPointer        m_config;         // kept for on-demand module reload
+    std::vector<String>  m_modules;        // module names, indexes m_engine_modules
+    // UUIDs served by the socket proxy: the remote side has already applied its
+    // own filters, so reload_filters () must leave these alone.
+    std::set<String>     m_unfiltered;
+    // What the factories currently reflect, so a reload whose inputs have not
+    // changed -- most of a burst, since every client relays the same reload --
+    // costs a comparison instead of a pass over every module and factory.
+    std::vector<String>  m_applied_disabled;   // sorted
+    String               m_applied_filters;    // see filter_signature ()
 
     CommonBackEndImpl () : m_engine_modules (0), m_filter_manager (0) { }
 };
+
+// The filter settings that reload_filters () would apply, as one comparable
+// string: every filtered engine with its filters, in a stable order.
+static String
+filter_signature (const FilterManager *manager)
+{
+    std::vector<String> imengines;
+    manager->get_filtered_imengines (imengines);
+    std::sort (imengines.begin (), imengines.end ());
+
+    String signature;
+    std::vector<String> filters;
+    for (size_t i = 0; i < imengines.size (); ++i) {
+        manager->get_filters_for_imengine (imengines [i], filters);
+        signature += imengines [i] + "=" + scim_combine_string_list (filters) + ";";
+    }
+    return signature;
+}
 
 CommonBackEnd::CommonBackEnd (const ConfigPointer       &config,
                               const std::vector<String> &modules)
@@ -425,6 +469,18 @@ CommonBackEnd::CommonBackEnd (const ConfigPointer       &config,
         return;
     }
 
+    // Keep what reload_disabled_factories () needs to re-apply the disabled
+    // list later: the config (to reload an unloaded module) and the module
+    // names (same indexing as m_engine_modules).
+    m_impl->m_config  = config;
+    m_impl->m_modules = new_modules;
+
+    // What the factories below are about to reflect. Taken before the loop,
+    // which appends every loaded uuid to disabled_factories as a guard.
+    m_impl->m_applied_disabled = disabled_factories;
+    std::sort (m_impl->m_applied_disabled.begin (), m_impl->m_applied_disabled.end ());
+    m_impl->m_applied_filters = filter_signature (m_impl->m_filter_manager);
+
     //load IMEngine modules
     for (size_t i = 0; i < new_modules.size (); ++i) {
         SCIM_DEBUG_BACKEND (1) << "Loading IMEngine module: " << new_modules [i] << " ...\n";
@@ -455,6 +511,8 @@ CommonBackEnd::CommonBackEnd (const ConfigPointer       &config,
                         // Only load filter for none socket IMEngines.
                         if (new_modules [i] != "socket")
                             factory = m_impl->m_filter_manager->attach_filters_to_factory (factory);
+                        else
+                            m_impl->m_unfiltered.insert (factory->get_uuid ());
 
                         add_factory (factory);
 
@@ -499,6 +557,205 @@ CommonBackEnd::~CommonBackEnd ()
     delete [] m_impl->m_engine_modules;
     delete m_impl->m_filter_manager;
     delete m_impl;
+}
+
+// Re-apply the filter configuration to factories that are already loaded.
+//
+// Filters are wrapped around a factory when the factory is created, so a
+// changed /Filter/FilteredIMEngines list would otherwise only reach factories
+// loaded afterwards. Peel the existing chain off, rebuild it from the current
+// configuration and swap the factory in the repository.
+//
+// As with reload_disabled_factories (), existing IMEngine instances keep the
+// chain they were created with; the change applies to instances created later.
+void
+CommonBackEnd::reload_filters ()
+{
+    if (!m_impl || m_impl->m_filter_manager == 0)
+        return;
+
+    // Rebuilding swaps out every filtered factory even when its filters are
+    // the same, so do it only when the settings actually changed.
+    String signature = filter_signature (m_impl->m_filter_manager);
+    if (signature == m_impl->m_applied_filters)
+        return;
+    m_impl->m_applied_filters = signature;
+
+    std::vector<IMEngineFactoryPointer> current;
+    get_factories_for_encoding (current, String ());
+
+    for (size_t i = 0; i < current.size (); ++i) {
+        IMEngineFactoryPointer factory = current [i];
+
+        if (factory.null ())
+            continue;
+
+        const String uuid = factory->get_uuid ();
+
+        // The socket proxy is filtered on the far side; wrapping it here would
+        // apply every filter twice.
+        if (m_impl->m_unfiltered.count (uuid))
+            continue;
+
+        // Peel off however many filters are currently wrapped around it.
+        IMEngineFactoryPointer base = factory;
+        for (;;) {
+            IMEngineFactoryBase *raw = base;
+            FilterFactoryBase   *ff  = dynamic_cast <FilterFactoryBase *> (raw);
+
+            if (!ff)
+                break;
+
+            IMEngineFactoryPointer inner = ff->get_attached_factory ();
+
+            if (inner.null ())
+                break;
+
+            base = inner;
+        }
+
+        IMEngineFactoryPointer rebuilt =
+            m_impl->m_filter_manager->attach_filters_to_factory (base);
+
+        // Unchanged when the engine has no filters configured: attach_filters_
+        // to_factory () hands the original straight back, so there is nothing
+        // to swap and no churn on engines nobody filters.
+        IMEngineFactoryBase *before = factory;
+        IMEngineFactoryBase *after  = rebuilt;
+
+        if (before == after)
+            continue;
+
+        remove_factory (uuid);
+        add_factory (rebuilt);
+    }
+}
+
+void
+CommonBackEnd::reload_disabled_factories ()
+{
+    if (!m_impl || !m_impl->m_engine_modules)
+        return;
+
+    // Pick up changes written by another process (e.g. scim-setup) and fetch
+    // the fresh disabled-factory list.
+    scim_global_config_reload ();
+
+    std::vector<String> disabled;
+    disabled = scim_global_config_read (SCIM_GLOBAL_CONFIG_DISABLED_IMENGINE_FACTORIES, disabled);
+
+    // A module may offer factories it did not have at load time: the socket
+    // module proxies a backend that enables engines of its own accord. That
+    // is a change as much as an edited list is.
+    bool refreshed = false;
+    for (size_t i = 0; i < m_impl->m_modules.size (); ++i) {
+        if (m_impl->m_engine_modules [i].valid () &&
+            m_impl->m_engine_modules [i].refresh ())
+            refreshed = true;
+    }
+
+    // The pass below creates every installed factory, which for some engines
+    // means reading their data files; skip it when nothing has changed.
+    std::vector<String> sorted = disabled;
+    std::sort (sorted.begin (), sorted.end ());
+    if (sorted == m_impl->m_applied_disabled && !refreshed)
+        return;
+    m_impl->m_applied_disabled = sorted;
+
+    // Disable phase: drop any currently-loaded factory that is now disabled.
+    std::vector<IMEngineFactoryPointer> current;
+    get_factories_for_encoding (current, String ());
+    for (size_t i = 0; i < current.size (); ++i) {
+        String uuid = current [i]->get_uuid ();
+        if (std::find (disabled.begin (), disabled.end (), uuid) != disabled.end ())
+            remove_factory (uuid);
+    }
+
+    // Enable phase: add any installed-but-newly-enabled factory.
+    for (size_t i = 0; i < m_impl->m_modules.size (); ++i) {
+        const String &name = m_impl->m_modules [i];
+
+        // A module whose factories were all disabled at load time was
+        // unloaded; reload it on demand so a now-enabled factory can serve.
+        bool was_loaded = m_impl->m_engine_modules [i].valid ();
+        if (!was_loaded)
+            m_impl->m_engine_modules [i].load (name, m_impl->m_config);
+
+        if (!m_impl->m_engine_modules [i].valid ())
+            continue;
+
+        int added = 0;
+        for (size_t j = 0; j < m_impl->m_engine_modules [i].number_of_factories (); ++j) {
+            // Scoped to this iteration on purpose: the unload below dlcloses the
+            // module, and a factory pointer outliving it would run a destructor
+            // whose code has been unmapped. add_factory () refuses a factory
+            // with an empty uuid, which would otherwise leave one held here with
+            // added still 0.
+            IMEngineFactoryPointer factory;
+
+            try {
+                factory = m_impl->m_engine_modules [i].create_factory (j);
+            } catch (const std::exception & err) {
+                std::cerr << err.what () << "\n";
+                factory.reset ();
+            }
+
+            if (factory.null ())
+                continue;
+
+            String uuid = factory->get_uuid ();
+
+            // Skip if disabled, or already loaded (add_factory would no-op but
+            // avoid re-wrapping/re-creating an active factory).
+            if (std::find (disabled.begin (), disabled.end (), uuid) != disabled.end () ||
+                !get_factory (uuid).null ()) {
+                factory.reset ();
+                continue;
+            }
+
+            // Only load filter for none socket IMEngines.
+            if (name != "socket")
+                factory = m_impl->m_filter_manager->attach_filters_to_factory (factory);
+            else
+                m_impl->m_unfiltered.insert (uuid);
+
+            if (add_factory (factory))
+                ++added;
+        }
+
+        // If we freshly loaded this module for the reload but nothing came of
+        // it, drop it again (matches constructor behavior). Never unload a
+        // module that was already resident: live IMEngine instances may still
+        // reference its factories.
+        if (!was_loaded && added == 0)
+            m_impl->m_engine_modules [i].unload ();
+    }
+
+    // Keep the built-in Compose key factory in sync. It is always kept as a
+    // fallback when no other factory is enabled (mirrors the constructor).
+    {
+        IMEngineFactoryPointer compose = new ComposeKeyFactory ();
+        String compose_uuid = compose->get_uuid ();
+
+        std::vector<IMEngineFactoryPointer> loaded;
+        get_factories_for_encoding (loaded, String ());
+        size_t non_compose = 0;
+        for (size_t i = 0; i < loaded.size (); ++i)
+            if (loaded [i]->get_uuid () != compose_uuid)
+                ++non_compose;
+
+        bool compose_disabled =
+            std::find (disabled.begin (), disabled.end (), compose_uuid) != disabled.end ();
+
+        if (non_compose == 0 || !compose_disabled) {
+            if (get_factory (compose_uuid).null ()) {
+                compose = m_impl->m_filter_manager->attach_filters_to_factory (compose);
+                add_factory (compose);
+            }
+        } else {
+            remove_factory (compose_uuid);
+        }
+    }
 }
 
 

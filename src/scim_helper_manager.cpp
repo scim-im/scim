@@ -35,6 +35,7 @@
 
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <signal.h>
 #include <unistd.h>
 #include <stdio.h> // for strerror
 #include <errno.h>
@@ -165,7 +166,15 @@ private:
  
         // In child process, start scim-helper-manager.
         if (child_pid == 0) {
-            return execv (SCIM_HELPER_MANAGER_PROGRAM, argv);
+            // Do not pass a blocked signal mask on; see scim_launch ().
+            sigset_t none;
+            sigemptyset (&none);
+            sigprocmask (SIG_SETMASK, &none, 0);
+            signal (SIGPIPE, SIG_DFL);
+            execv (SCIM_HELPER_MANAGER_PROGRAM, argv);
+            // Never back into the caller's code: this is a fork of a threaded
+            // process, and only async-signal-safe calls are allowed here.
+            _exit (127);
         }
  
         // In parent process, wait the child exit.

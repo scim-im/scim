@@ -30,8 +30,7 @@
  * $Id: scim_helper.h,v 1.16 2005/05/24 12:22:51 suzhe Exp $
  */
 
-#ifndef __SCIM_HELPER_H
-#define __SCIM_HELPER_H
+#pragma once
 
 namespace scim {
 
@@ -170,13 +169,11 @@ public:
      * screen of this Helper. The ic and ic_uuid parameters are invalid here.
      *
      * @param info The information of this Helper object.
-     * @param display The display which this Helper object should run on.
      *
      * @return The connection socket id. -1 means failed to create
      *         the connection.
      */
-    int  open_connection        (const HelperInfo   &info,
-                                 const String       &display);
+    int  open_connection        (const HelperInfo   &info);
 
     /**
      * @brief Close the socket connection to Panel.
@@ -406,9 +403,6 @@ public:
 
 } // namespace scim
 
-#endif //__SCIM_HELPER_H
-
 /*
 vi:ts=4:nowrap:ai:expandtab
 */
-

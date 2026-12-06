@@ -116,6 +116,10 @@ static uint16 __scim_compose_ignores [] = {
 ComposeKeyFactory::ComposeKeyFactory ()
 {
     set_locales ("C");
+
+    // "E" alone would be indistinguishable from any other engine whose name
+    // starts with English.
+    set_symbol (_("En"));
 }
 
 ComposeKeyFactory::~ComposeKeyFactory ()
@@ -159,13 +163,13 @@ ComposeKeyFactory::get_icon_file () const
 }
 
 bool
-ComposeKeyFactory::validate_encoding (const String& encoding) const
+ComposeKeyFactory::validate_encoding (const String& /* encoding */) const
 {
     return true;
 }
 
 bool
-ComposeKeyFactory::validate_locale (const String& locale) const
+ComposeKeyFactory::validate_locale (const String& /* locale */) const
 {
     return true;
 }

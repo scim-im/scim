@@ -31,8 +31,7 @@
  * $Id: scim_filter.h,v 1.5 2005/05/28 13:54:59 suzhe Exp $
  */
 
-#ifndef __SCIM_FILTER_H
-#define __SCIM_FILTER_H
+#pragma once
 
 namespace scim {
 /**
@@ -112,6 +111,15 @@ public:
      * @param orig The original IMEngineFactory object to be filtered.
      */
     virtual void attach_imengine_factory (const IMEngineFactoryPointer &orig);
+
+    /**
+     * @brief Return the IMEngineFactory object this filter wraps.
+     *
+     * Lets a backend peel the filter chain off a factory and rebuild it, which
+     * is how a changed filter configuration is applied to factories that are
+     * already loaded. Returns a null pointer when nothing is attached.
+     */
+    IMEngineFactoryPointer get_attached_factory () const;
 
     /**
      * @brief Return the name of the original IMEngineFactory object
@@ -388,8 +396,6 @@ protected:
 /**  @} */
 
 } // namespace scim
-
-#endif //__SCIM_FILTER_H
 
 /*
 vi:ts=4:nowrap:ai:expandtab

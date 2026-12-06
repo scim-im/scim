@@ -26,8 +26,7 @@
  * $Id: scim_imengine_module.h,v 1.4 2005/01/10 08:30:54 suzhe Exp $
  */
 
-#ifndef __SCIM_IMENGINE_MODULE_H
-#define __SCIM_IMENGINE_MODULE_H
+#pragma once
 
 namespace scim {
 /**
@@ -62,6 +61,18 @@ typedef unsigned int (*IMEngineModuleInitFunc) (const ConfigPointer &config);
 typedef IMEngineFactoryPointer (*IMEngineModuleCreateFactoryFunc) (unsigned int engine);
 
 /**
+ * @brief Re-learn the set of factories a module offers.
+ *
+ * Optional ("scim_imengine_module_refresh"). For a module whose factories are
+ * not fixed when it is initialized -- the socket module proxies whatever a
+ * running backend serves, and that changes as engines are enabled there.
+ *
+ * @param number_of_factories - set to the number of factories now offered.
+ * @return true if the set of factories changed.
+ */
+typedef bool (*IMEngineModuleRefreshFunc) (unsigned int *number_of_factories);
+
+/**
  * @brief The class to manipulate the IMEngine modules.
  *
  * This is a wrapper of scim::Module class, which is specially
@@ -73,6 +84,7 @@ class IMEngineModule
 
     IMEngineModuleInitFunc m_imengine_init;
     IMEngineModuleCreateFactoryFunc m_imengine_create_factory;
+    IMEngineModuleRefreshFunc m_imengine_refresh;
 
     unsigned int m_number_of_factories;
 
@@ -135,6 +147,16 @@ public:
      * @return A smart pointer to the factory object, NULL if failed.
      */
     IMEngineFactoryPointer create_factory (unsigned int engine) const;
+
+    /**
+     * @brief Ask the module to re-learn the factories it offers.
+     *
+     * Afterwards number_of_factories () and create_factory () reflect the new
+     * set. A module without the optional refresh function never changes.
+     *
+     * @return true if the set of factories changed.
+     */
+    bool refresh ();
 };
 
 /**
@@ -147,8 +169,6 @@ int scim_get_imengine_module_list (std::vector <String> &mod_list);
 /** @} */
 
 } // namespace scim
-
-#endif //__SCIM_IMENGINE_MODULE_H
 
 /*
 vi:ts=4:ai:nowrap:expandtab

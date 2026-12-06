@@ -90,9 +90,9 @@ public:
     {
     }
 
-    int  open_connection        (const String &config, const String &display)
+    int  open_connection        (const String &config)
     {
-        SocketAddress addr (scim_get_default_panel_socket_address (display));
+        SocketAddress addr (scim_get_default_panel_socket_address ());
 
         if (m_socket.is_connected ()) close_connection ();
 
@@ -103,7 +103,7 @@ public:
         while (1) {
             if ((ret = m_socket.connect (addr)) == false) {
                 scim_usleep (100000);
-                launch_panel (config, display);
+                launch_panel (config);
                 for (int i = 0; i < 200; ++i) {
                     if (m_socket.connect (addr)) {
                         ret = true;
@@ -121,6 +121,29 @@ public:
             if (count++ >= 3) break;
 
             scim_usleep (100000);
+        }
+
+        return m_socket.get_id ();
+    }
+
+    int  try_open_connection    ()
+    {
+        SocketAddress addr (scim_get_default_panel_socket_address ());
+
+        if (m_socket.is_connected ()) close_connection ();
+
+        if (!addr.valid () || !m_socket.connect (addr))
+            return -1;
+
+        // Briefly: this runs in the caller's event loop, again on every retry,
+        // and a panel that accepts but does not answer -- hung, or stopped --
+        // held the keyboard for the whole default timeout each time. A panel
+        // that is merely slow is asked again on the next retry.
+        const int handshake_timeout = 500;
+
+        if (!scim_socket_open_connection (m_socket_magic_key, String ("FrontEnd"), String ("Panel"), m_socket, handshake_timeout)) {
+            close_connection ();
+            return -1;
         }
 
         return m_socket.get_id ();
@@ -352,6 +375,7 @@ public:
                 m_send_trans.put_data (menu [i].name);
                 m_send_trans.put_data (menu [i].lang);
                 m_send_trans.put_data (menu [i].icon);
+                m_send_trans.put_data (menu [i].symbol);
             }
         }
     }
@@ -375,6 +399,7 @@ public:
             m_send_trans.put_data (info.name);
             m_send_trans.put_data (info.lang);
             m_send_trans.put_data (info.icon);
+            m_send_trans.put_data (info.symbol);
         }
     }
     void update_spot_location   (int icid, int x, int y)
@@ -554,11 +579,11 @@ public:
     {
         return m_signal_change_factory.connect (slot);
     }
-private:
-    void launch_panel (const String &config, const String &display) const
+
+    void launch_panel (const String &config) const
     {
         char * my_argv [2] = {const_cast<char*> ("--no-stay"), 0};
-        scim_launch_panel (true, config, display, my_argv);
+        scim_launch_panel (true, config, my_argv);
     }
 };
 
@@ -573,9 +598,21 @@ PanelClient::~PanelClient ()
 }
 
 int
-PanelClient::open_connection (const String &config, const String &display)
+PanelClient::open_connection (const String &config)
 {
-    return m_impl->open_connection (config, display);
+    return m_impl->open_connection (config);
+}
+
+int
+PanelClient::try_open_connection ()
+{
+    return m_impl->try_open_connection ();
+}
+
+void
+PanelClient::launch_panel (const String &config) const
+{
+    m_impl->launch_panel (config);
 }
 
 void

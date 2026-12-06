@@ -27,8 +27,7 @@
  * $Id: scim_socket.h,v 1.25 2005/01/25 15:13:15 suzhe Exp $
  */
 
-#ifndef __SCIM_SOCKET_H
-#define __SCIM_SOCKET_H
+#pragma once
 
 namespace scim {
 
@@ -555,8 +554,14 @@ String scim_get_default_socket_config_address ();
  *
  * The panel running on local host should listen on this address by default.
  * All FrontEnds which need panel should connect to this address by default.
+ *
+ * The address carries the canonical display ($DISPLAY, or $WAYLAND_DISPLAY
+ * when there is no X display; see the implementation) so that concurrent
+ * logins of the same user, which share $XDG_RUNTIME_DIR, get one panel each.
+ * It is derived internally: callers must not pass a display name of their
+ * own, or the two sides could disagree and never rendezvous.
  */
-String scim_get_default_panel_socket_address (const String &display);
+String scim_get_default_panel_socket_address ();
 
 /**
  * @brief Get the default socket address of Helper Manager Server running on localhost.
@@ -631,11 +636,39 @@ String scim_socket_accept_connection (uint32       &key,
                                       const String &client_types,
                                       const Socket &socket,
                                       int           timeout = -1);
+
+/**
+ * @brief Check whether the SocketFrontEnd backend can serve its engines yet.
+ *
+ * Accepting a connection is not the same thing, and this is the distinction the
+ * socket clients care about: a frontend's first job is to create an IMEngine
+ * instance, which it can only do once the backend serves a factory list. A
+ * backend that is listening but not yet able to answer leaves the frontend with
+ * no engines, and a frontend that cannot make an instance does nothing at all.
+ * This asks the same question SocketIMEngine asks on connect, and counts an
+ * empty list as not ready.
+ *
+ * Only useful for waiting. Deciding whether to @em launch a backend needs a
+ * plain liveness check instead: a running-but-engineless backend still owns the
+ * socket, so launching a second one would just collide with it.
+ *
+ * @return true if a backend is listening and offers at least one factory.
+ */
+bool   scim_socket_frontend_ready ();
+
+/**
+ * @brief Tell a running SocketFrontEnd backend to stop staying.
+ *
+ * A backend started without --no-stay stays when its last client leaves, so
+ * that a client which restarts finds it still there. This ends that: it exits
+ * at once if nothing is using it, or else when its last client leaves.
+ *
+ * @return true if a backend was reached and accepted the request.
+ */
+bool   scim_socket_frontend_release ();
 /** @} */
 
 } // namespace scim
-
-#endif //__SCIM_SOCKET_H
 
 /*
 vi:ts=4:nowrap:ai:expandtab
