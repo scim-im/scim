@@ -109,6 +109,9 @@ SocketFrontEnd::SocketFrontEnd (const BackEndPointer &backend,
 SocketFrontEnd::~SocketFrontEnd ()
 {
     SCIM_DEBUG_FRONTEND (2) << " Destructing SocketFrontEnd object...\n";
+
+    // The config outlives us, and the slot's code lives in this module.
+    m_config_reload_connection.disconnect ();
     if (m_socket_server.is_running ())
         m_socket_server.shutdown ();
 }
@@ -349,7 +352,8 @@ SocketFrontEnd::init (int argc, char **argv)
 
         max_clients = m_config->read (String (SCIM_CONFIG_FRONTEND_SOCKET_MAXCLIENTS), -1);
 
-        m_config->signal_connect_reload (slot (this, &SocketFrontEnd::reload_config_callback));
+        m_config_reload_connection =
+            m_config->signal_connect_reload (slot (this, &SocketFrontEnd::reload_config_callback));
     } else {
         m_config_readonly = false;
         max_clients = -1;
@@ -419,7 +423,7 @@ SocketFrontEnd::check_client_connection (const Socket &client) const
 }
 
 void
-SocketFrontEnd::socket_accept_callback (SocketServer *server, const Socket &client)
+SocketFrontEnd::socket_accept_callback (SocketServer */* server */, const Socket &client)
 {
     SCIM_DEBUG_FRONTEND (1) << "socket_accept_callback (" << client.get_id () << ").\n";
 }
@@ -430,6 +434,7 @@ SocketFrontEnd::socket_receive_callback (SocketServer *server, const Socket &cli
     int id = client.get_id ();
     int cmd;
     uint32 key;
+    bool shutdown_after_reply = false;
 
     ClientInfo client_info;
 
@@ -509,6 +514,8 @@ SocketFrontEnd::socket_receive_callback (SocketServer *server, const Socket &cli
             socket_get_factory_icon_file (id);
         else if (cmd == SCIM_TRANS_CMD_GET_FACTORY_LANGUAGE)
             socket_get_factory_language (id);
+        else if (cmd == SCIM_TRANS_CMD_GET_FACTORY_SYMBOL)
+            socket_get_factory_symbol (id);
         else if (cmd == SCIM_TRANS_CMD_NEW_INSTANCE)
             socket_new_instance (id);
         else if (cmd == SCIM_TRANS_CMD_DELETE_INSTANCE)
@@ -547,6 +554,15 @@ SocketFrontEnd::socket_receive_callback (SocketServer *server, const Socket &cli
             socket_set_config_vector_int (id);
         else if (cmd == SCIM_TRANS_CMD_LOAD_FILE)
             socket_load_file (id);
+        else if (cmd == SCIM_TRANS_CMD_EXIT) {
+            // Stop staying: go now if no one is using us, or else with the
+            // last client, just as a --no-stay backend would.
+            m_stay = false;
+            m_send_trans.put_command (SCIM_TRANS_CMD_OK);
+            // After the reply below: shutdown () closes this client too.
+            if (!socket_count_real_clients ())
+                shutdown_after_reply = true;
+        }
         else if (cmd == SCIM_TRANS_CMD_CLOSE_CONNECTION) {
             socket_close_connection (server, client);
             m_current_socket_client     = -1;
@@ -564,6 +580,9 @@ SocketFrontEnd::socket_receive_callback (SocketServer *server, const Socket &cli
     m_current_socket_client     = -1;
     m_current_socket_client_key = 0;
 
+    if (shutdown_after_reply)
+        server->shutdown ();
+
     SCIM_DEBUG_FRONTEND (1) << "End of socket_receive_callback (" << id << ").\n";
 }
 
@@ -574,15 +593,20 @@ SocketFrontEnd::socket_open_connection (SocketServer *server, const Socket &clie
 
     uint32 key;
     String type = scim_socket_accept_connection (key,
-                                                 String ("SocketFrontEnd"), 
-                                                 String ("SocketIMEngine,SocketConfig"),
+                                                 String ("SocketFrontEnd"),
+                                                 String ("SocketIMEngine,SocketConfig,SocketFrontEndProbe"),
                                                  client,
                                                  m_socket_timeout);
 
     if (type.length ()) {
         ClientInfo info;
         info.key = key;
-        info.type = ((type == "SocketIMEngine") ? IMENGINE_CLIENT : CONFIG_CLIENT);
+        if (type == "SocketIMEngine")
+            info.type = IMENGINE_CLIENT;
+        else if (type == "SocketFrontEndProbe")
+            info.type = PROBE_CLIENT;
+        else
+            info.type = CONFIG_CLIENT;
 
         SCIM_DEBUG_MAIN (2) << " Add client to repository. Type=" << type << " key=" << key << "\n";
         m_socket_client_repository [client.get_id ()] = info;
@@ -610,9 +634,28 @@ SocketFrontEnd::socket_close_connection (SocketServer *server, const Socket &cli
         if (client_info.type == IMENGINE_CLIENT)
             socket_delete_all_instances (client.get_id ());
 
-        if (!m_socket_client_repository.size () && !m_stay)
+        // Probes are excluded from both halves of this: a probe leaving is not
+        // the last real client leaving, and a probe that happens to be
+        // connected must not keep a --no-stay backend alive either.
+        if (client_info.type != PROBE_CLIENT &&
+            !socket_count_real_clients () && !m_stay)
             server->shutdown ();
     }
+}
+
+// Everything in the repository except readiness probes.
+size_t
+SocketFrontEnd::socket_count_real_clients () const
+{
+    size_t count = 0;
+
+    for (SocketClientRepository::const_iterator it = m_socket_client_repository.begin ();
+         it != m_socket_client_repository.end (); ++it) {
+        if (it->second.type != PROBE_CLIENT)
+            ++count;
+    }
+
+    return count;
 }
 
 SocketFrontEnd::ClientInfo
@@ -768,6 +811,23 @@ SocketFrontEnd::socket_get_factory_language (int /*client_id*/)
 }
 
 void
+SocketFrontEnd::socket_get_factory_symbol (int /*client_id*/)
+{
+    String sfid;
+
+    SCIM_DEBUG_FRONTEND (2) << " socket_get_factory_symbol.\n";
+
+    if (m_receive_trans.get_data (sfid)) {
+        String symbol = get_factory_symbol (sfid);
+
+        SCIM_DEBUG_FRONTEND (3) << "  Symbol (" << symbol << ").\n";
+
+        m_send_trans.put_data (symbol);
+        m_send_trans.put_command (SCIM_TRANS_CMD_OK);
+    }
+}
+
+void
 SocketFrontEnd::socket_new_instance (int client_id)
 {
     String sfid;
@@ -778,6 +838,17 @@ SocketFrontEnd::socket_new_instance (int client_id)
     if (m_receive_trans.get_data (sfid) &&
         m_receive_trans.get_data (encoding)) {
         int siid = new_instance (sfid, encoding);
+
+        // The requested factory may have just been enabled -- it was in the
+        // disabled list when this daemon loaded, so the backend dropped it.
+        // Re-apply the disabled list and retry once before giving up. This is
+        // the daemon-side equivalent of ibus.so's lazy create-engine reload,
+        // which a relay-mode client (its backend is the socket proxy, not the
+        // real CommonBackEnd) cannot do itself.
+        if (siid < 0) {
+            reload_disabled_factories ();
+            siid = new_instance (sfid, encoding);
+        }
 
         // Instance created OK.
         if (siid >= 0) {
@@ -1152,21 +1223,31 @@ SocketFrontEnd::socket_erase_config (int /*client_id*/)
 void
 SocketFrontEnd::socket_reload_config (int /*client_id*/)
 {
-    static timeval last_timestamp = {0, 0};
-
     if (m_config.null ())
         return;
 
     SCIM_DEBUG_FRONTEND (2) << " socket_reload_config.\n";
 
-    timeval timestamp;
+    // One change arrives as a burst -- the panel relays the reload to every
+    // client, and each one asks us -- so every step here has to be cheap when
+    // nothing changed, rather than being skipped for a while. A time window
+    // used to do that, and dropped any real change that landed inside it.
+    //
+    // The config reload only acts when the file is newer than what we hold.
+    m_config->reload ();
 
-    gettimeofday (&timestamp, 0);
+    // This daemon owns the only real CommonBackEnd in the session; every
+    // other process reaches its factories through the socket proxy and can
+    // never resurrect one this daemon dropped. So the enabled set has to be
+    // reconciled here, or enabling an engine stays invisible until the
+    // daemon is restarted -- which is what made scim-setup's changes look
+    // like they had not been applied. A no-op unless the list changed.
+    reload_disabled_factories ();
 
-    if (timestamp.tv_sec > last_timestamp.tv_sec + 1)
-        m_config->reload ();
-
-    gettimeofday (&last_timestamp, 0);
+    // Filters are bound to a factory at creation, so a changed filter list
+    // has to be re-applied here too, for the same reason. Also a no-op unless
+    // the filter settings changed.
+    reload_filters ();
 
     m_send_trans.put_command (SCIM_TRANS_CMD_OK);
 }

@@ -27,8 +27,7 @@
  * $Id: scim_socket_frontend.h,v 1.26 2005/04/14 17:01:56 suzhe Exp $
  */
 
-#if !defined (__SCIM_SOCKET_FRONTEND_H)
-#define __SCIM_SOCKET_FRONTEND_H
+#pragma once
 
 #include "scim_stl_map.h"
 
@@ -39,7 +38,14 @@ class SocketFrontEnd : public FrontEndBase
     enum ClientType {
         UNKNOWN_CLIENT,
         IMENGINE_CLIENT,
-        CONFIG_CLIENT
+        CONFIG_CLIENT,
+        /**
+         * A readiness probe: it asks for the factory list and leaves again.
+         * Served like any other client, but deliberately kept out of the
+         * --no-stay accounting, so that probing a backend cannot be what
+         * makes it exit.
+         */
+        PROBE_CLIENT
     };
 
     struct ClientInfo {
@@ -52,15 +58,10 @@ class SocketFrontEnd : public FrontEndBase
      */
     typedef std::vector <std::pair <int, int> > SocketInstanceRepository;
 
-#if SCIM_USE_STL_EXT_HASH_MAP
-    typedef __gnu_cxx::hash_map <int, ClientInfo, __gnu_cxx::hash <int> >   SocketClientRepository;
-#elif SCIM_USE_STL_HASH_MAP
-    typedef std::hash_map <int, ClientInfo, std::hash <int> >               SocketClientRepository;
-#else
-    typedef std::map <int, ClientInfo>                                      SocketClientRepository;
-#endif
+    typedef scim_map <int, ClientInfo>                            SocketClientRepository;
 
     ConfigPointer     m_config;
+    Connection        m_config_reload_connection;
 
     SocketServer      m_socket_server;
 
@@ -134,6 +135,7 @@ private:
     bool socket_open_connection    (SocketServer *server, const Socket &client);
     void socket_close_connection   (SocketServer *server, const Socket &client);
     ClientInfo socket_get_client_info (const Socket &client);
+    size_t socket_count_real_clients () const;
 
     //client_id is client's socket id
     void socket_get_factory_list            (int client_id);
@@ -144,6 +146,7 @@ private:
     void socket_get_factory_locales         (int client_id);
     void socket_get_factory_icon_file       (int client_id);
     void socket_get_factory_language        (int client_id);
+    void socket_get_factory_symbol          (int client_id);
 
     void socket_new_instance                (int client_id);
     void socket_delete_instance             (int client_id);
@@ -182,8 +185,6 @@ private:
 
     void reload_config_callback (const ConfigPointer &config);
 };
-
-#endif
 
 /*
 vi:ts=4:nowrap:ai:expandtab
