@@ -32,8 +32,15 @@ AM_CPPFLAGS	= -I$(top_builddir) \
 			  -DSCIM_MODULE_PATH=\"@SCIM_MODULE_PATH@\" \
 			  -DSCIM_TEMPDIR=\"@SCIM_TEMPDIR@\"
 
+if SCIM_BUILD_GTK3_LEGACY_SETUP
+GTK3_LEGACY_SUBDIR = gtk3
+endif
+
+SUBDIRS = $(GTK3_LEGACY_SUBDIR)
+
 noinst_HEADERS		= scim_setup_module.h \
-			  scim_setup_ui.h
+			  scim_setup_ui.h \
+			  scim_setup_classify.h
 
 if SCIM_BUILD_SCIM_SETUP
 CONFIG_SCIM_SETUP = scim-setup
@@ -48,29 +55,36 @@ module_LTLIBRARIES	= $(CONFIG_SCIM_SETUP_HELPER)
 
 setup_la_SOURCES	= scim_setup_ui.cpp \
 			  scim_setup_module.cpp \
+			  scim_setup_classify.cpp \
 			  scim_setup_helper.cpp
 
-setup_la_CXXFLAGS	= @GTK_CFLAGS@
+setup_la_CXXFLAGS	= @GTK_CFLAGS@ \
+			  @ELF_CFLAGS@
 
 setup_la_LDFLAGS	= -avoid-version \
 		     	  -rpath $(moduledir) \
 			  -module \
 			  @LIBTOOL_EXPORT_OPTIONS@ \
 			  @GTK_LIBS@ \
+			  @ELF_LIBS@ \
 			  @LTLIBINTL@
 
 setup_la_LIBADD		= $(top_builddir)/src/libscim@SCIM_EPOCH@.la
 
 if SCIM_BUILD_SCIM_SETUP
-@INTLTOOL_DESKTOP_RULE@
-
 desktopdir       = $(datadir)/applications
 desktop_in_files = scim-setup.desktop.in
 desktop_DATA     = $(desktop_in_files:.desktop.in=.desktop)
 
-gnomeccdir       = $(datadir)/control-center-2.0/capplets
-gnomecc_DATA     = $(desktop_in_files:.desktop.in=.desktop)
+# Translate the desktop file with plain gettext (replaces intltool-merge).
+scim-setup.desktop: scim-setup.desktop.in
+	$(AM_V_GEN) $(MSGFMT) --desktop \
+		--template=$(srcdir)/scim-setup.desktop.in -d $(top_srcdir)/po -o $@
 endif
 
-EXTRA_DIST = $(desktop_in_files) scim-setup.in
+# Named literally, not through $(desktop_in_files): that variable exists only
+# when the setup UI is enabled, so the tarball would otherwise lose the .desktop
+# source whenever the tree was configured with --disable-setup-ui.
+EXTRA_DIST = scim-setup.desktop.in scim-setup.in
 
+include $(top_srcdir)/dlopen-module.am

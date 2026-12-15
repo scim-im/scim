@@ -74,3 +74,4 @@ socket_la_LDFLAGS	= -avoid-version \
 
 socket_la_LIBADD	= $(top_builddir)/src/libscim@SCIM_EPOCH@.la
 
+include $(top_srcdir)/dlopen-module.am

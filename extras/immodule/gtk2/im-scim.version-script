@@ -1,0 +1,21 @@
+IM_SCIM_1.0 {
+    global:
+        extern "C" {
+            im_module_init;
+            im_module_create;
+            im_module_list;
+            im_module_exit;
+        };
+
+    local:
+        /* Everything but the entry points above. The module is dlopen-ed and
+         * nothing links against it, so nothing else needs to be visible -- and
+         * the toolkit-independent half it shares with the other GTK versions
+         * would otherwise export a hundred symbols into the host process. */
+        *;
+        extern "C++" {
+            __gnu_cxx::*;
+	    std::*;
+	    *std::*_S_construct*;
+	};
+};
