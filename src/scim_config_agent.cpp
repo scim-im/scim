@@ -144,7 +144,7 @@ int main (int argc, char *argv [])
                  << "                       use simple module by default.\n"
                  << "                       Use \"global\" instead of a real config module name,\n"
                  << "                       if you want to access the global configuration file.\n"
-                 << "                       (Normally they are /etc/scim/global and ~/.scim/global).\n"
+                 << "                       (Normally they are /etc/scim/global and ~/.config/scim/global).\n"
                  << "  --reload             Force the running scim to reload configuration.\n"
                  << "  --display display    The display which scim Panel is running on,\n"
                  << "                       it's only useful when --reload is used.\n"
@@ -453,7 +453,15 @@ int main (int argc, char *argv [])
 
         int          id;
 
-        id = helper_agent.open_connection (helper_info, display);
+        // The panel socket is keyed by display, and open_connection () works
+        // that out from this process's own environment. Point $DISPLAY at the
+        // display named on the command line, so --display reaches the panel the
+        // caller asked for rather than the one this process happened to inherit
+        // -- which is nothing at all under cron or a systemd unit.
+        if (display.length ())
+            setenv ("DISPLAY", display.c_str (), 1);
+
+        id = helper_agent.open_connection (helper_info);
 
         if (id < 0) {
             cerr << "Unable to open the connection to scim Panel.\n";
