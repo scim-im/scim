@@ -25,8 +25,7 @@
  * $Id: scim_sctc_filter_data.h,v 1.1 2005/05/16 05:22:49 suzhe Exp $
  */
 
-#if !defined (__SCIM_SCTC_FILTER_DATA_H)
-#define __SCIM_SCTC_FILTER_DATA_H
+#pragma once
 struct UShortPair
 {
     unsigned short first;
@@ -1300,8 +1299,7 @@ static UShortPair __tc_to_sc_table [] = {
   { 0xfe63, 0xff0d },{ 0xfe64, 0xff1c },{ 0xfe65, 0xff1e },{ 0xfe66, 0xff1d },
   { 0xfe69, 0xff04 },{ 0xfe6a, 0xff05 },{ 0xfe6b, 0xff20 },{ 0, 0}
 };
-  
-#endif
+
 /*
 vi:ts=4:nowrap:ai:expandtab
 */
