@@ -45,6 +45,16 @@ _is_attr (const char *attr, XICAttribute * attr_list)
   return !strcmp (attr, attr_list->name);
 }
 
+// A window, colormap, pixmap or cursor value. The protocol carries these as
+// 32 bits and IMdkit stores them that way, but Window and the rest are
+// unsigned long -- 8 bytes on LP64 -- so reading one as such took in 4 bytes
+// past the value: the next attribute's, or past the end of the buffer.
+static XID
+_xid_value (const XICAttribute *attr)
+{
+  return (XID) *(const CARD32 *) attr->value;
+}
+
 X11ICManager::X11ICManager ()
     : m_ic_list (NULL),
       m_free_list (NULL)
@@ -83,7 +93,11 @@ X11ICManager::new_ic ()
         rec = new X11IC;
     }
 
-    if (base_icid == 0) base_icid = 1;
+    // The id is 16 bits and a long session wraps it; skip ids still in use,
+    // or two ICs would share one and the wrong one be focused or destroyed.
+    // Never loops forever: far fewer than 65535 ICs can be open at once.
+    while (base_icid == 0 || find_ic (base_icid) != NULL)
+        ++ base_icid;
 
     rec->icid = base_icid ++;
 
@@ -178,6 +192,11 @@ X11ICManager::create_ic (IMChangeICStruct *call_data, int siid)
     rec->input_style = 0;
     rec->pre_attr.spot_location.x = -1;
     rec->pre_attr.spot_location.y = -1;
+    // The candidate window reads it to clear the caret's line. Most clients
+    // never set it, and a record reused from the free list kept the last
+    // one's -- or, fresh from new, whatever the heap held.
+    rec->pre_attr.line_space = 0;
+    rec->sts_attr.line_space = 0;
 
     return store_ic_values (rec, call_data);
 }
@@ -206,12 +225,28 @@ X11ICManager::find_ic_by_siid (int siid)
     return NULL;
 }
 
+X11IC *
+X11ICManager::find_ic_by_connect_id (CARD16 connect_id)
+{
+    for (X11IC *rec = m_ic_list; rec != NULL; rec = rec->next) {
+        if (rec->connect_id == connect_id)
+            return rec;
+    }
+    return NULL;
+}
+
 void
 X11ICManager::destroy_ic (IMDestroyICStruct *call_data)
 {
     if (call_data == NULL) return;
 
     delete_ic (call_data->icid);
+}
+
+void
+X11ICManager::destroy_ic (X11IC *ic)
+{
+    if (ic) delete_ic (ic->icid);
 }
 
 uint32 
@@ -230,10 +265,10 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->input_style = * (INT32 *) ic_attr->value;
             attrs |= SCIM_X11_IC_INPUT_STYLE;
         } else if (_is_attr (XNClientWindow, ic_attr)) {
-            rec->client_win = *(Window *) ic_attr->value;
+            rec->client_win = _xid_value (ic_attr);
             attrs |= SCIM_X11_IC_CLIENT_WINDOW;
         } else if (_is_attr (XNFocusWindow, ic_attr)) {
-            rec->focus_win = *(Window *) ic_attr->value;
+            rec->focus_win = _xid_value (ic_attr);
             attrs |= SCIM_X11_IC_FOCUS_WINDOW;
         } else {
             std::cerr << __FILE__ << "(" << __LINE__ << "):"
@@ -253,10 +288,10 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->pre_attr.spot_location = *(XPoint *) pre_attr->value;
             attrs |= SCIM_X11_IC_PRE_SPOT_LOCATION;
         } else if (_is_attr (XNColormap, pre_attr)) {
-            rec->pre_attr.cmap = *(Colormap *) pre_attr->value;
+            rec->pre_attr.cmap = _xid_value (pre_attr);
             attrs |= SCIM_X11_IC_PRE_COLORMAP;
         } else if (_is_attr (XNStdColormap, pre_attr)) {
-            rec->pre_attr.cmap = *(Colormap *) pre_attr->value;
+            rec->pre_attr.cmap = _xid_value (pre_attr);
             attrs |= SCIM_X11_IC_PRE_COLORMAP;
         } else if (_is_attr (XNForeground, pre_attr)) {
             rec->pre_attr.foreground = *(CARD32 *) pre_attr->value;
@@ -265,7 +300,7 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->pre_attr.background = *(CARD32 *) pre_attr->value;
             attrs |= SCIM_X11_IC_PRE_BACKGROUND;
         } else if (_is_attr (XNBackgroundPixmap, pre_attr)) {
-            rec->pre_attr.bg_pixmap = *(Pixmap *) pre_attr->value;
+            rec->pre_attr.bg_pixmap = _xid_value (pre_attr);
             attrs |= SCIM_X11_IC_PRE_BG_PIXMAP;
         } else if (_is_attr (XNFontSet, pre_attr)) {
             rec->pre_attr.base_font = (char*) pre_attr->value;
@@ -274,7 +309,7 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->pre_attr.line_space = *(CARD32 *) pre_attr->value;
             attrs |= SCIM_X11_IC_PRE_LINE_SPACE;
         } else if (_is_attr (XNCursor, pre_attr)) {
-            rec->pre_attr.cursor = *(Cursor *) pre_attr->value;
+            rec->pre_attr.cursor = _xid_value (pre_attr);
             attrs |= SCIM_X11_IC_PRE_CURSOR;
         } else {
             std::cerr << __FILE__ << "(" << __LINE__ << "):"
@@ -291,10 +326,10 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->sts_attr.area_needed = *(XRectangle *) sts_attr->value;
             attrs |= SCIM_X11_IC_STS_AREA_NEEDED;
         } else if (_is_attr (XNColormap, sts_attr)) {
-            rec->sts_attr.cmap = *(Colormap *) sts_attr->value;
+            rec->sts_attr.cmap = _xid_value (sts_attr);
             attrs |= SCIM_X11_IC_STS_COLORMAP;
         } else if (_is_attr (XNStdColormap, sts_attr)) {
-            rec->sts_attr.cmap = *(Colormap *) sts_attr->value;
+            rec->sts_attr.cmap = _xid_value (sts_attr);
             attrs |= SCIM_X11_IC_STS_COLORMAP;
         } else if (_is_attr (XNForeground, sts_attr)) {
             rec->sts_attr.foreground = *(CARD32 *) sts_attr->value;
@@ -303,7 +338,7 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->sts_attr.background = *(CARD32 *) sts_attr->value;
             attrs |= SCIM_X11_IC_STS_BACKGROUND;
         } else if (_is_attr (XNBackgroundPixmap, sts_attr)) {
-            rec->sts_attr.bg_pixmap = *(Pixmap *) sts_attr->value;
+            rec->sts_attr.bg_pixmap = _xid_value (sts_attr);
             attrs |= SCIM_X11_IC_STS_BG_PIXMAP;
         } else if (_is_attr (XNFontSet, sts_attr)) {
             rec->sts_attr.base_font = (char*) sts_attr->value;
@@ -312,7 +347,7 @@ X11ICManager::store_ic_values (X11IC *rec, IMChangeICStruct *call_data)
             rec->sts_attr.line_space = *(CARD32 *) sts_attr->value;
             attrs |= SCIM_X11_IC_STS_LINE_SPACE;
         } else if (_is_attr (XNCursor, sts_attr)) {
-            rec->sts_attr.cursor = *(Cursor *) sts_attr->value;
+            rec->sts_attr.cursor = _xid_value (sts_attr);
             attrs |= SCIM_X11_IC_STS_CURSOR;
         } else {
             std::cerr << __FILE__ << "(" << __LINE__ << "):"

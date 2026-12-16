@@ -30,6 +30,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ******************************************************************/
 
 #include <stddef.h>
+#include <string.h>
 #include <limits.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -47,6 +48,7 @@ extern void _Xi18nSetPropertyOffset(Xi18nOffsetCache *, Atom, unsigned long);
 static Bool WaitXConnectMessage(Display*, Window,
                                 XEvent*, XPointer);
 static Bool WaitXIMProtocol(Display*, Window, XEvent*, XPointer);
+static Bool WaitXClientGone(Display*, Window, XEvent*, XPointer);
 
 static XClient *NewXClient (Xi18n i18n_core, Window new_client)
 {
@@ -219,6 +221,16 @@ static void ReadXConnectMessage (XIMS ims, XClientMessageEvent *ev)
                             ClientMessage,
                             WaitXIMProtocol,
                             (XPointer)ims);
+    /* An application that exits sends nothing; it just goes, and its windows
+     * with it. Watch the one it talks to us through, so that its input
+     * contexts are closed rather than left behind. */
+    XSelectInput (dpy, new_client, StructureNotifyMask);
+    _XRegisterFilterByType (dpy,
+                            new_client,
+                            DestroyNotify,
+                            DestroyNotify,
+                            WaitXClientGone,
+                            (XPointer)ims);
     event.xclient.type = ClientMessage;
     event.xclient.display = dpy;
     event.xclient.window = new_client;
@@ -271,14 +283,18 @@ static Bool Xi18nXEnd(XIMS ims)
     return True;
 }
 
-static char *MakeNewAtom (CARD16 connect_id, char *atomName)
+static char *MakeNewAtom (CARD16 connect_id, char *atomName, size_t size)
 {
     static int sequence = 0;
-    
-    sprintf (atomName,
-             "_server%d_%d",
-             connect_id,
-             ((sequence > 20)  ?  (sequence = 0)  :  sequence++));
+
+    /* Bounded rather than trusted to fit: "_server" plus five digits of
+       connect_id, a separator and two of sequence is exactly the sixteen bytes
+       the caller supplies, so sprintf had no margin at all and only stayed
+       inside because sequence is reset at 20. */
+    snprintf (atomName, size,
+              "_server%d_%d",
+              connect_id,
+              ((sequence > 20)  ?  (sequence = 0)  :  sequence++));
     return atomName;
 }
 
@@ -300,7 +316,10 @@ static Bool Xi18nXSend (XIMS ims,
     if (length > XCM_DATA_LIMIT)
     {
         Atom atom;
-        char atomName[16];
+        /* "_server" + two ints + a separator + NUL. Sized for the full range
+           of int rather than the narrower one the values actually take, so no
+           argument can truncate the name. */
+        char atomName[32];
         Atom actual_type_ret;
         int actual_format_ret;
         int return_code;
@@ -310,7 +329,8 @@ static Bool Xi18nXSend (XIMS ims,
 
         event.xclient.format = 32;
         atom = XInternAtom (i18n_core->address.dpy,
-                            MakeNewAtom (connect_id, atomName),
+                            MakeNewAtom (connect_id, atomName,
+                                         sizeof atomName),
                             False);
         return_code = XGetWindowProperty (i18n_core->address.dpy,
                                           x_client->client_win,
@@ -365,7 +385,7 @@ static Bool Xi18nXSend (XIMS ims,
     return True;
 }
 
-static Bool CheckCMEvent (Display *display, XEvent *event, XPointer xi18n_core)
+static Bool CheckCMEvent (Display */* display */, XEvent *event, XPointer xi18n_core)
 {
     Xi18n i18n_core = (Xi18n) ((void *) xi18n_core);
     XSpecRec *spec = (XSpecRec *) i18n_core->address.connect_addr;
@@ -441,14 +461,53 @@ static Bool Xi18nXDisconnect (XIMS ims, CARD16 connect_id)
 		        x_client->accept_win,
                         WaitXIMProtocol,
 		        (XPointer)ims);
+    _XUnregisterFilter (dpy,
+                        x_client->client_win,
+                        WaitXClientGone,
+                        (XPointer)ims);
     XFree (x_client);
     _Xi18nDeleteClient (i18n_core, connect_id);
     return True;
 }
 
+/* The client's window went away without an XIM_DISCONNECT: tell the
+ * frontend as if it had closed, then drop it as a disconnect does. */
+static Bool WaitXClientGone (Display */* dpy */,
+                             Window win,
+                             XEvent *ev,
+                             XPointer client_data)
+{
+    XIMS ims = (XIMS) client_data;
+    Xi18n i18n_core = ims->protocol;
+    Xi18nClient *client;
+
+    if (ev->xdestroywindow.window != win)
+        return False;
+    /*endif*/
+    for (client = i18n_core->address.clients; client; client = client->next)
+    {
+        if (((XClient *) client->trans_rec)->client_win == win)
+        {
+            IMProtocol call_data;
+
+            memset (&call_data, 0, sizeof (call_data));
+            call_data.major_code = XIM_CLOSE;
+            call_data.any.connect_id = client->connect_id;
+            if (i18n_core->address.improto)
+                i18n_core->address.improto (ims, &call_data);
+            /*endif*/
+            Xi18nXDisconnect (ims, client->connect_id);
+            return True;
+        }
+        /*endif*/
+    }
+    /*endfor*/
+    return False;
+}
+
 Bool _Xi18nCheckXAddress (Xi18n i18n_core,
-                          TransportSW *transSW,
-                          char *address)
+                          TransportSW */* transSW */,
+                          char */* address */)
 {
     XSpecRec *spec;
 
@@ -465,8 +524,8 @@ Bool _Xi18nCheckXAddress (Xi18n i18n_core,
     return True;
 }
 
-static Bool WaitXConnectMessage (Display *dpy,
-                                 Window win,
+static Bool WaitXConnectMessage (Display */* dpy */,
+                                 Window /* win */,
                                  XEvent *ev,
                                  XPointer client_data)
 {
@@ -484,8 +543,8 @@ static Bool WaitXConnectMessage (Display *dpy,
     return False;
 }
 
-static Bool WaitXIMProtocol (Display *dpy,
-                             Window win,
+static Bool WaitXIMProtocol (Display */* dpy */,
+                             Window /* win */,
                              XEvent *ev,
                              XPointer client_data)
 {
