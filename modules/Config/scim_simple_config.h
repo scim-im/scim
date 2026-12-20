@@ -26,8 +26,7 @@
  * $Id: scim_simple_config.h,v 1.22 2005/07/06 03:57:04 suzhe Exp $
  */
 
-#if !defined (__SCIM_SIMPLE_CONFIG_H)
-#define __SCIM_SIMPLE_CONFIG_H
+#pragma once
 
 #include <sys/time.h>
 #include "scim_stl_map.h"
@@ -38,13 +37,7 @@ const int SCIM_MAX_CONFIG_LINE_LENGTH = 16384;
 
 class SimpleConfig : public ConfigBase
 {
-#if SCIM_USE_STL_EXT_HASH_MAP
-typedef __gnu_cxx::hash_map <String, String, scim_hash_string> KeyValueRepository;
-#elif SCIM_USE_STL_HASH_MAP
-typedef std::hash_map <String, String, scim_hash_string> KeyValueRepository;
-#else
-typedef std::map <String, String> KeyValueRepository;
-#endif
+typedef scim_map <String, String> KeyValueRepository;
 
     KeyValueRepository       m_config;
     KeyValueRepository       m_new_config;
@@ -100,6 +93,12 @@ private:
     String get_userconf_dir ();
     String get_sysconf_filename ();
     String get_userconf_filename ();
+    String get_userstate_dir ();
+    String get_userstate_filename ();
+
+    // Keys under "/State/" are volatile state, stored in the state file
+    // ($XDG_STATE_HOME) rather than the config file ($XDG_CONFIG_HOME).
+    static bool is_state_key (const String &key);
 
     String trim_blank (const String &str);
     String get_param_portion (const String &str);
@@ -107,7 +106,9 @@ private:
 
     void parse_config (std::istream &is, KeyValueRepository &config);
 
-    void save_config (std::ostream &os);
+    // Write the config keys (state_only=false) or the state keys
+    // (state_only=true) from m_config to the stream.
+    void save_config (std::ostream &os, bool state_only);
 
     bool load_all_config ();
 
@@ -115,8 +116,6 @@ private:
 };
 
 } // namespace scim
-
-#endif
 
 /*
 vi:ts=4:nowrap:ai:expandtab
