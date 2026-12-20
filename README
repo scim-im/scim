@@ -1,128 +1,270 @@
-Source-derived documentation for developers is provided separately, courtesy
-of doxygen.  Look for scim-doc-$(VERSION).tar.gz on our website for download
-or browse online at http://oss.leggewie.org/scim/
+SCIM -- Smart Common Input Method
+=================================
 
-To compile scim from VCS, be sure to run the bootstrap script in the toplevel
-directory first.  To prepare a new tarball for release, adjust the values of
-the AC_INIT, SCIM_*_VERSION, SCIM_CURRENT and SCIM_REVISION variables in
-configure.ac as necessary.  Then run
-"./bootstrap && ./configure && make dist && make docs".
+SCIM is an input method framework to help you type languages other than English.
+The input methods themselves come as separate packages:
 
-The main program of SCIM is named scim. The usage of scim is:
+  scim-tables        many languages https://github.com/scim-im/scim-tables
+  scim-m17n          many languages https://github.com/scim-im/scim-m17n
+  scim-uim           many languages https://github.com/scim-im/scim-uim
+  scim-pinyin        Chinese        https://github.com/scim-im/scim-pinyin
+  scim-novel-pinyin  Chinese        https://github.com/scim-im/scim-novel-pinyin
+  scim-ccinput       Chinese        https://github.com/scim-im/scim-ccinput
+  scim-chewing       Chinese        https://github.com/chewing/scim-chewing
+  scim-array         Chinese        https://github.com/scim-im/scim-array
+  scim-anthy         Japanese       https://github.com/scim-im/scim-anthy
+  scim-wnn           Japanese       https://github.com/scim-im/scim-wnn
+  scim-skk           Japanese       https://github.com/scim-im/scim-skk
+  scim-prime         Japanese       https://github.com/scim-im/scim-prime
+  scim-canna         Japanese       https://github.com/scim-im/scim-canna
+  scim-hangul        Korean         https://github.com/libhangul/scim-hangul
+  scim-sinhala       Sinhala        https://github.com/scim-im/scim-sinhala
+  scim-unikey        Vietnamese     https://github.com/scim-im/scim-unikey
 
-  scim [option]...
+SCIM alone ships only rawcode, which enters a character by its code (hex
+Unicode, or the current encoding's bytes).
 
-  The options are: 
-    -l, --list            List all of available modules.
-    -f, --frontend name   Uses specified FrontEnd module.
-    -c, --config name     Uses specified Config module.
-    -e, --engines name    Load specified set of input method engines.
-    -ne,--no-engines name Do not load those set of engines.
-    -d, --daemon          Run scim as a daemon.
-    --no-socket           Do not try to start a SCIM SocketFrontEnd daemon.
-    -h, --help            Show this help message.
 
-By default, scim will use x11 frontend module and simple 
-config module if they are available, unless you specify the module names.
+Contents
+========
 
-And if --no-socket option is not used, scim will try to start a separated
-daemon with SocketFrontEnd to provide the service, and X11 FrontEnd will
-try to connect to this service daemon.
+  1. Install
+  2. Set up your desktop
+       2.1  GNOME, or any desktop where you want IBus
+       2.2  Everything else
+  3. Using it
+  4. Packaging notes
 
-TIPS of X11 FrontEnd:
-=====================
 
-* You can drag input window, lookup window by pressing down right mouse button.
-* export GDK_USE_XFT=1 before running scim to let scim use Anti-Aliased font.
-* Font and color of preedit, status and lookup area can be changed in config file.
+1. Install
+==========
 
-TIPS of Socket FrontEnd, IMEngine and Config module:
-==================================================
+  ./configure --sysconfdir=/etc && make && sudo make install
 
-*********** Notice ************
-From 1.0.0, scim will make use of SocketFrontEnd to construct a single user
-client/server input method environment automatically. Unless you use --no-socket
-option when starting scim.
-*******************************
+From a git checkout, run ./bootstrap first.
 
-Socket FrontEnd/IMEngine/Config module is useless under X11 environment. It's only
-useful to work with GTK2 SCIM IM Module.
+--sysconfdir=/etc puts the autostart entry in /etc/xdg/autostart, where
+desktops look for it, and the system configuration in /etc/scim.  Left at its
+default, both go under /usr/local/etc, and the autostart entry is never read.
 
-The purpose of Socket FrontEnd is to listen and accept request
-on a local/inet socket. Socket IMEngine and Config module serve as clients of 
-Socket FrontEnd.
+Frontends, IM modules and GUI parts are built when their development packages
+are present and skipped otherwise, so check the summary ./configure prints if
+something you expected is missing.  To leave a part out deliberately, pass
+--disable-NAME for any of:
 
-The default socket address is local:/tmp/scim-socket-frontend, the prefix local:
-indicates that it's a unix/local socket. If you want to create a inet socket, use
-inet: prefix, e.g. inet:localhost:12345, 12345 is the port number.
+  frontend-x11  frontend-wayland  frontend-ibus  frontend-socket
+  gtk2-immodule  gtk3-immodule  gtk4-immodule  qt5-immodule  qt6-immodule
+  panel-gtk  setup-ui  sni  kimpanel  filter-hanconv
 
-Use following command to start scim daemon to listen a socket:
+The one exception is the setup UI, built with GTK 4: it also needs libelf
+(libelf-dev, elfutils-libelf-devel), and ./configure stops if that is missing.
+Install it, or pass --disable-setup-ui.
 
-$ scim -f socket -c simple -ne socket -d
+Then log out and back in.  On a full desktop an autostart entry starts SCIM for
+you; pointing your desktop at it is section 2.
 
-To specify a different address, you can do:
 
-$ SCIM_SOCKET_ADDRESS=inet:localhost:12345 scim -f socket -c simple -ne socket -d
+2. Set up your desktop
+======================
 
-the option "-ne socket" tells scim does not load Socket IMEngine IM module, because
-there is no Socket FrontEnd running yet.
+2.1  GNOME, or any desktop where you want IBus
+----------------------------------------------
 
-Then to use this scim to serve another scim, you can do like this:
+On GNOME/Wayland, IBus is the only way in -- not optional -- and SCIM registers
+with it as an engine.  Follow this section too if you prefer IBus on another
+desktop.
 
-$ SCIM_SOCKET_ADDRESS=inet:localhost:12345 scim -f x11 -c socket -e socket -d
+Give IBus the list of engines SCIM offers.  System-wide, as root:
 
-(This command starts a SCIM X11 XIM server which only forward request between
-X11 and the previous started SCIM Socket FrontEnd.)
+  scim -f ibus -- --xml > /usr/share/ibus/component/scim.xml
 
-The option "-e socket" tells scim only uses Socket IMEngine IM module. Other module
-should not be loaded directly, because they will be accessed via Socket FrontEnd by
-Socket IMEngine IM module. -c socket tells scim to load configuration from remote
-Socket FrontEnd instead of local config file.
+That lists the engines installed system-wide.  If an engine also supports user
+data -- scim-tables, for example, reads tables from your home directory -- a
+manifest generated as root cannot see those, and only a personal manifest lets
+IBus scan your own engines.
 
-Or if you want to use GTK2 IM Module within a GTK2/GNOME2 application, you can:
+For that, IBUS_COMPONENT_PATH has to include your own component directory, and
+it has to be set before ibus starts.  It replaces IBus's default search path
+instead of adding to it, so list the system directory as well, or every other
+input method on the system disappears:
 
-$ export SCIM_SOCKET_ADDRESS=inet:localhost:12345
-$ testgtk
+  IBUS_COMPONENT_PATH=<your-local-component-dir>:/usr/share/ibus/component
 
-Then you can use SCIM directly within testgtk, by right clicking on an entry widget
-and selecting SCIM input method.
+<your-local-component-dir> stands for any directory you can read; IBus scans
+exactly what IBUS_COMPONENT_PATH names, and nothing here is special about the
+name.  ~/.local/share/ibus/component is the conventional choice, and the rest
+of this section uses it.
 
-By default, GTK2 SCIM IM Module will only use Socket IMEngine/Config modules, if
-you want to load other modules directly, you may set the environment variables,
-e.g.:
+Whether you can write ~ or ${HOME} there depends on what you set the variable
+with, not on IBus: some mechanisms expand them, others leave them as literal
+characters and the directory is never found.  An absolute path needs no
+expansion and always works.
 
-$ export GTK_IM_SCIM_CONFIG_MODULE=simple
-$ export GTK_IM_SCIM_IMENGINE_MODULES=table
+Then generate the manifest as yourself rather than as root, into whichever
+directory you listed:
 
-In case you do not understand how Socket FrontEnd/IMEngine module work, here is a
-simple diagram to explain it:
+  mkdir -p ~/.local/share/ibus/component
+  scim -f ibus -- --xml > ~/.local/share/ibus/component/scim.xml
 
-+--------+
-|IMEngine|
-|Mod 1   |--+
-+--------+  |
-            |
-+--------+  |  +--------+    inet          +--------+  +--------+
-|IMEngine|  |  |Socket  | +--------+       |Socket  |  |X11     | /-----\
-|Mod 2   |--+--+        |-|a socket| <- -> |IMEngine|--|        |-| X11 |<->app
-+--------+  |  |FrontEnd| +--------+       |Module  |  |FrontEnd| \-----/
-   .        |  +--------+    local         +--------+  +--------+
-   .        |
-   .        |
-+--------+  |
-|IMEngine|  |
-|Mod n   |--+
-+--------+
+On a systemd system, ibus runs as a user service and reads
+~/.config/environment.d, so the variable goes there.  systemd expands ${HOME}
+in those files, but not ~:
 
-Then you see, IMEngine Modules 1 to n (like pinyin, table, rawcode etc.) with
-Socket FrontEnd together act as a socket daemon (like apache), Socket IMEngine
-Module with X11 FrontEnd act as a client. All requests from application
-will first be sent to X11 FrontEnd, then transfered to Socket FrontEnd via
-Socket IMEngine IM Module, then those requests will be proceeded by the real
-IMEngine Modules (1 to n), all reply will be sent back to application via
-the same route.
+  mkdir -p ~/.config/environment.d
+  echo 'IBUS_COMPONENT_PATH=${HOME}/.local/share/ibus/component:/usr/share/ibus/component' \
+      > ~/.config/environment.d/scim-ibus.conf
 
-Have fun!
+On other systems, set it wherever your session's environment is defined; all
+that matters is that ibus inherits it.  Write the path out in full if you are
+not sure that mechanism expands anything.
 
-James Su <suzhe@tsinghua.org.cn>
-Rolf Leggewie <foss@rolf.leggewie.biz>
+Log out and back in, then add SCIM's engines under Settings -> Keyboard -> Input
+Sources.
+
+Whenever an engine is installed or removed, regenerate the manifests you use --
+the system one, the personal one, or both -- so they reflect what is actually
+there, then log out and back in again.  Merely enabling or disabling an engine
+needs nothing: GNOME and SCIM keep that in step by themselves.
+
+Known limitation: they keep in step only while SCIM and IBus are both running.
+An engine removed from Input Sources while either is not -- with SCIM stopped,
+or in the moment IBus restarts -- can come back later, and so can one disabled
+in SCIM's own settings at such a time.  Remove or disable it again once both
+are running, and it stays that way.
+
+Do not set GTK_IM_MODULE or QT_IM_MODULE to scim here: that takes applications
+off IBus and breaks it.  Install IBus's own GTK2, GTK3 and GTK4 IM modules if
+you use GTK applications under XWayland, or any GTK2 application; your
+distribution may package them separately from ibus itself.  Qt needs nothing
+extra.
+
+2.2  Everything else
+--------------------
+
+On Wayland a native application on a current toolkit needs nothing: GTK3, GTK4
+and Qt6 ask the compositor for input, and the compositor starts SCIM.  On KDE
+Plasma, first select SCIM under System Settings -> Keyboard -> Virtual Keyboard.
+
+A compositor running on its own -- sway, river, labwc without a session manager
+-- reads no XDG autostart entries, so nothing starts SCIM and section 1's
+autostart entry is never used.  Start it from the compositor's own config
+instead; in sway that is:
+
+  exec scim -d
+
+For X11 -- and for anything under XWayland on a Wayland session -- set these
+somewhere your session reads before it starts: ~/.xprofile, which the X session
+startup scripts read on most distributions, or ~/.config/environment.d/*.conf,
+which systemd reads.  Then log out and back in:
+
+  GTK_IM_MODULE=scim
+  QT_IM_MODULE=scim
+  XMODIFIERS=@im=SCIM
+
+A Wayland session usually wants them too, because "native" excludes more than it
+sounds: GTK2 has no Wayland backend at all, so every GTK2 application is an
+XWayland client, as is every Qt5 one until the Qt5 Wayland platform plugin is
+installed.  Set them unless everything you run is native.
+
+The first two use SCIM's GTK and Qt IM modules.  XMODIFIERS covers what is left
+through XIM, xterm and emacs included, but neither GTK4 nor Qt: GTK4 dropped
+XIM, Qt dropped it in Qt5, and a Qt application therefore has no way to reach
+SCIM without QT_IM_MODULE.  GTK2 picks its input module from the locale and will
+not choose XIM in a latin one, so it needs the variable as well.
+
+On KDE Plasma, the "Input Method Panel" applet -- kimpanel -- lets Plasma draw
+the candidate window instead of SCIM, and SCIM uses it whenever it is there,
+adding or removing the applet taking effect as you do it.  One thing differs
+from SCIM's own window: the applet pages the list only with the engine's own
+keys, not the scroll wheel.  Leave the applet off the panel, or run
+
+  scim-config-agent -s /Panel/UseKimpanel=false -t bool --reload
+
+and SCIM draws the candidates itself.  Change settings this way, or with
+scim-setup, rather than by creating ~/.config/scim yourself: SCIM keeps using an
+existing ~/.scim from older versions until that directory appears, and stops
+reading ~/.scim once it does.
+
+The applet draws in Plasma's own style, so the fonts, colors and shape in
+scim-setup do not reach it.  The one thing it does take is the orientation,
+under Candidates -> Appearance -> KDE panel (kimpanel).  Left at "Panel's own"
+the applet keeps whatever it was configured with, which is a setting of the
+applet's rather than of SCIM's; choosing horizontal or vertical here overrides
+it.
+
+A native Wayland application is the exception.  There SCIM is the compositor's
+input method and draws the candidates on a surface the compositor places against
+the text cursor, because the applet cannot be placed at all: it is told where to
+draw in screen coordinates, which no Wayland client can know.  The applet still
+shows which engine is active, so the indicator is the same wherever you type;
+only the list moves.
+
+GNOME on X11 can be an IBus session, but it does not have to be: 2.1 is one
+option there, and setting these variables so SCIM is the input method itself is
+the other.  Both work.
+
+
+3. Using it
+===========
+
+On an IBus desktop (2.1), IBus and the desktop own the hotkeys.  Both default to
+Super+space for the next input source, and GNOME adds Shift+Super+space for the
+previous one.  Change them in GNOME's keyboard settings, or with ibus-setup.
+
+On any other desktop (2.2), the hotkeys are SCIM's:
+
+  Control+space       turn the input method on or off
+  Control+Shift       switch engine -- hold both, then release Shift last for
+                      the next engine, Control last for the previous one
+
+Run scim-setup to change these, choose which engines are offered, and set the
+candidate window's fonts, colors and shape.  Where the kimpanel applet draws
+the candidates instead (see 2.2), only the orientation applies.
+
+If nothing happens, restart the application first -- toolkits read their
+input-method settings only at startup.
+
+
+4. Packaging notes
+==================
+
+Regenerate the system IBus manifest from a package hook watching
+$(libdir)/scim-1.0/$(SCIM_BINARY_VERSION)/IMEngine/, so it tracks which engines
+are installed:
+
+  scim -f ibus -- --xml > /usr/share/ibus/component/scim.xml
+
+Run it as root, so it lists system-wide engines only; a user's own engines are
+their business (2.1).  This matters only for IBus desktops.
+
+Consider packaging the GTK and Qt IM modules separately from the core: GNOME
+users want IBus's IM modules instead, other desktops want SCIM's.
+
+Engines and helpers built against libscim need a C++17 compiler: its installed
+headers use C++17 features, and scim.pc does not add the flag for them.
+
+libscim-candidates-1.0, libscim-candidates-x11-1.0 and
+libscim-candidates-kimpanel-1.0 are private runtime libraries shared by the IM
+modules and the panel.  They install no headers or pkg-config file, so ship
+them with the runtime package; their .so symlinks and .la files can be dropped.
+
+SCIM ships an XDG autostart entry (scim.desktop) that runs `scim -d`, which
+works on any desktop with XDG autostart support.  Keep it, or start the daemon
+whichever way suits your platform -- a systemd user unit, your distribution's
+own session mechanism, anything else -- as long as it comes up with the session.
+That choice is yours.
+
+Refresh the caches after installing, and again after removing.  A toolkit reads
+its cache, not the directory, so until the cache is rebuilt a freshly installed
+module is invisible and a removed one is still listed -- either way the toolkit
+falls back to its default input method without saying why.  Which ones apply
+depends on what was built:
+
+  always           ldconfig
+  gtk2-immodule    gtk-query-immodules-2.0 --update-cache
+  gtk3-immodule    gtk-query-immodules-3.0 --update-cache
+  gtk4-immodule    gio-querymodules $(libdir)/gtk-4.0/4.0.0/immodules
+
+GTK4 keeps no immodule cache of its own -- it finds input methods through GIO,
+so gio-querymodules writes giomodule.cache beside the module instead.  Qt needs
+no cache.
