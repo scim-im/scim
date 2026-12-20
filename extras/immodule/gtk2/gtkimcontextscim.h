@@ -26,8 +26,7 @@
  * $Id: gtkimcontextscim.h,v 1.12 2005/06/27 15:31:49 suzhe Exp $
  */
 
-#ifndef __GTK_IM_CONTEXT_SCIM_H__
-#define __GTK_IM_CONTEXT_SCIM_H__
+#pragma once
 
 #include <gtk/gtk.h>
 
@@ -55,5 +54,3 @@ GtkIMContext *gtk_im_context_scim_new (void);
 
 void gtk_im_context_scim_register_type (GTypeModule *type_module);
 void gtk_im_context_scim_shutdown (void);
-
-#endif /* __GTK_IM_CONTEXT_SCIM_H__ */
