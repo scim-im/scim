@@ -36,6 +36,7 @@
 #include <sys/un.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <unistd.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -44,6 +45,8 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <signal.h>
+#include <pthread.h>
+#include <sys/select.h>
 #include <sys/time.h>
 
 #include "scim_private.h"
@@ -94,47 +97,39 @@ __gethostname (const char *host)
 
 class SocketAddress::SocketAddressImpl
 {
-    struct sockaddr *m_data;
-    SocketFamily     m_family;
-    String           m_address;
+    // Held by value in a sockaddr_storage, which the C library provides for
+    // exactly this: big enough and aligned for any family.
+    //
+    // It used to be a sockaddr * allocated as a sockaddr_un or a sockaddr_in and
+    // deleted through the base pointer. That is undefined behaviour, and with
+    // sized deallocation the compiler hands operator delete sizeof (sockaddr) --
+    // 16 bytes -- for a sockaddr_un of 110. glibc ignores the size and never
+    // complained; an allocator that checks does, so any application using
+    // Chromium's allocator died on the spot in every local address, which is all
+    // of SCIM's own sockets.
+    struct sockaddr_storage m_data;
+    bool                    m_has_data;
+    SocketFamily            m_family;
+    String                  m_address;
 
 public:
     SocketAddressImpl (const String &addr = String ())
-        : m_data (0), m_family (SCIM_SOCKET_UNKNOWN) {
+        : m_has_data (false), m_family (SCIM_SOCKET_UNKNOWN) {
+        memset (&m_data, 0, sizeof (m_data));
         if (addr.length ()) set_address (addr);
     }
 
-    SocketAddressImpl (const SocketAddressImpl &other)
-        : m_data (0), m_family (other.m_family), m_address (other.m_address) {
-        if (other.m_data) {
-            size_t len = 0;
-            switch (m_family) {
-                case SCIM_SOCKET_LOCAL:
-                    m_data = (struct sockaddr*) new struct sockaddr_un;
-                    len = sizeof (sockaddr_un);
-                    break;
-                case SCIM_SOCKET_INET:
-                    m_data = (struct sockaddr*) new struct sockaddr_in;
-                    len = sizeof (sockaddr_in);
-                    break;
-            }
-
-            if (len && m_data) memcpy (m_data, other.m_data, len);
-        }
-    }
-
-    ~SocketAddressImpl () {
-        if (m_data) delete m_data;
-    }
+    // Copying is memberwise now; there is no longer a pointer to duplicate.
 
     void swap (SocketAddressImpl &other) {
         std::swap (m_data, other.m_data);
+        std::swap (m_has_data, other.m_has_data);
         std::swap (m_family, other.m_family);
         std::swap (m_address, other.m_address);
     }
 
     bool valid () const {
-        if (m_address.length () && m_data &&
+        if (m_address.length () && m_has_data &&
             (m_family == SCIM_SOCKET_LOCAL || m_family == SCIM_SOCKET_INET))
             return true;
         return false;
@@ -151,13 +146,13 @@ public:
     }
 
     const void * get_data () const {
-        return (void *)m_data;
+        return (const void *) &m_data;
     }
 
     int get_data_length () const {
-        if (m_data) {
+        if (m_has_data) {
             if (m_family == SCIM_SOCKET_LOCAL)
-                return SUN_LEN ((struct sockaddr_un*)(m_data));
+                return SUN_LEN ((const struct sockaddr_un*) &m_data);
             else if (m_family == SCIM_SOCKET_INET)
                 return sizeof (struct sockaddr_in);
         }
@@ -170,8 +165,12 @@ SocketAddress::SocketAddressImpl::set_address (const String &addr)
 {
     std::vector <String> varlist;
 
-    struct sockaddr *new_data   = 0;
-    SocketFamily     new_family = SCIM_SOCKET_UNKNOWN;
+    // Built aside and only committed once a family is settled, so a failed parse
+    // leaves the previous address intact.
+    struct sockaddr_storage new_data;
+    SocketFamily            new_family = SCIM_SOCKET_UNKNOWN;
+
+    memset (&new_data, 0, sizeof (new_data));
 
     scim_split_string_list (varlist, addr, ':');
 
@@ -179,29 +178,31 @@ SocketAddress::SocketAddressImpl::set_address (const String &addr)
         return false;
 
     if (varlist [0] == "local" || varlist [0] == "unix" || varlist [0] == "file") {
-        String real_addr = addr.substr (varlist [0].length ()+1) +
-                           String ("-") +
-                           scim_get_user_name ();
+        // The path is used exactly as given: keeping users apart is the job
+        // of whoever chose it (the default address does so for /tmp).
+        String real_addr = addr.substr (varlist [0].length ()+1);
 
-        struct sockaddr_un *un = new struct sockaddr_un;
+        struct sockaddr_un *un = (struct sockaddr_un *) &new_data;
+
+        // Refuse a path sun_path cannot hold rather than truncating it, which
+        // would bind or connect to some other, shorter name.
+        if (real_addr.empty () || real_addr.length () >= sizeof (un->sun_path)) {
+            SCIM_DEBUG_SOCKET(1) << "  local socket path too long or empty: " << real_addr << "\n";
+            return false;
+        }
 
         un->sun_family = AF_UNIX;
 
-        memset (un->sun_path, 0, sizeof (un->sun_path));
-
-        strncpy (un->sun_path, real_addr.c_str (), sizeof (un->sun_path));
-
-        un->sun_path[sizeof (un->sun_path) - 1] = '\0';
+        memcpy (un->sun_path, real_addr.c_str (), real_addr.length () + 1);
 
         SCIM_DEBUG_SOCKET(3) << "  local:" << un->sun_path << "\n";
 
         new_family = SCIM_SOCKET_LOCAL;
-        new_data = (struct sockaddr *) un;
 
     } else if ((varlist [0] == "tcp" || varlist [0] == "inet") &&
                 varlist.size () == 3) {
 
-        struct sockaddr_in *in = new struct sockaddr_in;
+        struct sockaddr_in *in = (struct sockaddr_in *) &new_data;
 
         in->sin_addr = __gethostname (varlist [1].c_str ());
 
@@ -214,16 +215,13 @@ SocketAddress::SocketAddressImpl::set_address (const String &addr)
                 << ntohs (in->sin_port) << "\n";
 
             new_family = SCIM_SOCKET_INET;
-            new_data = (struct sockaddr *) in;
-        } else {
-            delete in;
         }
     }
 
-    if (new_data) {
-        if (m_data) delete m_data;
+    if (new_family != SCIM_SOCKET_UNKNOWN) {
+        memcpy (&m_data, &new_data, sizeof (m_data));
 
-        m_data = new_data;
+        m_has_data = true;
         m_family = new_family;
         m_address = addr;
         return valid ();
@@ -845,10 +843,64 @@ SocketServer::create (const SocketAddress &address)
     return false;
 }
 
+namespace {
+// Holds the termination signals back while clients are being served, and lets
+// them in only while run () waits. The processes that run this loop -- the
+// socket backend, the helper manager -- stop on a signal by its interrupting
+// that wait. One that landed while a client was being served used to be lost:
+// the handler only sets a flag, nothing here reads it, and the next wait just
+// blocked again; it also cut short whatever read the client was in.
+//
+// A child forked from a callback would inherit the held mask and keep it
+// across exec, and could then not be stopped. Our own fork sites clear it,
+// but an engine's trigger_property () or a panel's slot may fork too, so the
+// mask from before is also put back in any child forked while this thread is
+// inside run ().
+thread_local const sigset_t *t_mask_for_children = 0;
+
+void restore_mask_in_child ()
+{
+    if (t_mask_for_children)
+        pthread_sigmask (SIG_SETMASK, t_mask_for_children, 0);
+}
+
+pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
+
+void register_atfork () { pthread_atfork (0, 0, restore_mask_in_child); }
+
+class TerminationSignalsHeld
+{
+    sigset_t m_held, m_previous;
+    const sigset_t *m_outer;
+public:
+    TerminationSignalsHeld ()
+    {
+        pthread_once (&atfork_once, register_atfork);
+        sigemptyset (&m_held);
+        sigaddset (&m_held, SIGTERM);
+        sigaddset (&m_held, SIGINT);
+        sigaddset (&m_held, SIGHUP);
+        sigaddset (&m_held, SIGQUIT);
+        pthread_sigmask (SIG_BLOCK, &m_held, &m_previous);
+        m_outer = t_mask_for_children;
+        if (!m_outer)
+            t_mask_for_children = &m_previous;
+    }
+    ~TerminationSignalsHeld ()
+    {
+        t_mask_for_children = m_outer;
+        pthread_sigmask (SIG_SETMASK, &m_previous, 0);
+    }
+    // The mask to wait with: as it was before, so pending ones arrive there.
+    const sigset_t *while_waiting () const { return &m_previous; }
+};
+}
+
 bool
 SocketServer::run ()
 {
     if (m_impl->created && !m_impl->running) {
+        TerminationSignalsHeld signals;
         fd_set read_fds, exception_fds;
         int client;
         int i;
@@ -861,7 +913,8 @@ SocketServer::run ()
 
             SCIM_DEBUG_SOCKET (2) << " SocketServer: Watching socket...\n";
 
-            if (select (m_impl->max_fd + 1, &read_fds, NULL, &exception_fds, NULL) < 0) {
+            if (pselect (m_impl->max_fd + 1, &read_fds, NULL, &exception_fds, NULL,
+                         signals.while_waiting ()) < 0) {
                 m_impl->err = errno;
                 m_impl->running = false;
                 SCIM_DEBUG_SOCKET (3) << "  SocketServer: Error: "
@@ -968,7 +1021,7 @@ SocketServer::shutdown ()
 
         m_impl->running = false;
 
-        for (int i = 0; i<m_impl->ext_fds.size (); i++)
+        for (size_t i = 0; i < m_impl->ext_fds.size (); i++)
             FD_CLR (m_impl->ext_fds [i], &m_impl->active_fds);
 
         for (int i = 0; i<m_impl->max_fd + 1; i++) {
@@ -1136,9 +1189,40 @@ SocketClient::close ()
     m_connected = false;
 }
 
-#define SCIM_DEFAULT_SOCKET_FRONTEND_ADDRESS        "local:/tmp/scim-socket-frontend"
-#define SCIM_DEFAULT_PANEL_SOCKET_ADDRESS           "local:/tmp/scim-panel-socket"
-#define SCIM_DEFAULT_HELPER_MANAGER_SOCKET_ADDRESS  "local:/tmp/scim-helper-manager-socket"
+// Build the default address for a local (UNIX) socket. Modern systems provide
+// a per-user, mode-0700 runtime directory in $XDG_RUNTIME_DIR; use it when set
+// so the socket is no longer world-visible under /tmp. The socket is placed
+// directly in that directory (which is guaranteed to exist) to avoid having to
+// create an intermediate directory before bind(). When $XDG_RUNTIME_DIR is not
+// set (e.g. no logind session), fall back to the historical /tmp location,
+// which every user shares, so only there is the user name appended.
+static String scim_default_local_socket_address (const char *name)
+{
+    const char *runtime = getenv ("XDG_RUNTIME_DIR");
+
+    if (runtime && *runtime)
+        return String ("local:") + String (runtime) +
+               String ("/scim-") + String (name);
+
+    return String ("local:/tmp/scim-") + String (name) +
+           String ("-") + scim_get_user_name ();
+}
+
+#define SCIM_DEFAULT_SOCKET_FRONTEND_ADDRESS        scim_default_local_socket_address ("socket-frontend")
+#define SCIM_DEFAULT_PANEL_SOCKET_ADDRESS           scim_default_local_socket_address ("panel-socket")
+#define SCIM_DEFAULT_HELPER_MANAGER_SOCKET_ADDRESS  scim_default_local_socket_address ("helper-manager-socket")
+
+// "default", or one of the literal addresses older global files shipped.
+// Back then the library appended the user name to every local path; taken as
+// given now, a kept /etc/scim/global would put every user on the same socket.
+static bool
+is_default_address (const String &address)
+{
+    return address == "default" ||
+           address == "local:/tmp/scim-socket-frontend" ||
+           address == "local:/tmp/scim-panel-socket" ||
+           address == "local:/tmp/scim-helper-manager-socket";
+}
 
 String scim_get_default_socket_frontend_address ()
 {
@@ -1155,7 +1239,7 @@ String scim_get_default_socket_frontend_address ()
             address = String (env);
     }
 
-    if (address == "default")
+    if (is_default_address (address))
         address = SCIM_DEFAULT_SOCKET_FRONTEND_ADDRESS;
 
     return address;
@@ -1176,7 +1260,7 @@ String scim_get_default_socket_imengine_address ()
             address = String (env);
     }
 
-    if (address == "default")
+    if (is_default_address (address))
         address = SCIM_DEFAULT_SOCKET_FRONTEND_ADDRESS;
 
     return address;
@@ -1197,13 +1281,82 @@ String scim_get_default_socket_config_address ()
             address = String (env);
     }
 
-    if (address == "default")
+    if (is_default_address (address))
         address = SCIM_DEFAULT_SOCKET_FRONTEND_ADDRESS;
 
     return address;
 }
 
-String scim_get_default_panel_socket_address (const String &display)
+// Instance discriminator for the panel socket.
+//
+// $XDG_RUNTIME_DIR is per-user, not per-session, so every concurrent login of
+// the same user shares it. Without a discriminator two logins would collide on
+// bind(), and a frontend could rendezvous with the wrong panel.
+//
+// The panel is a per-display resource: every client drawing on one display has
+// to find the same panel, no matter how the client was started. The logind
+// session id looked like the right question ("which concurrent login?") but
+// scopes it too tightly -- an application launched from another session on the
+// same display (ssh, tmux, or a systemd user unit, which has no session id at
+// all) computed a different path, failed to connect, and started a second panel
+// with its own tray icon.
+//
+// So key on the display, canonicalized. Derived here and nowhere else: callers
+// used to pass their own idea of a display name and the rules differed between
+// them, on Wayland the frontends preferring $DISPLAY (":0") while a panel
+// started without --display took GDK's name ("wayland-0"), so the two never met.
+// $DISPLAY is consulted first, and on a Wayland session that is deliberate.
+// XWayland clients and native clients share one desktop and must share one
+// panel, and $DISPLAY is the variable both of them carry -- whereas
+// $WAYLAND_DISPLAY is missing from anything started before the compositor
+// exported it, which is exactly how a session ends up with a panel on
+// "wayland-0" and a socket frontend on "0" that never meet.
+//
+// The consequence is that nested compositors sharing a $DISPLAY also share a
+// panel. Set $SCIM_PANEL_SOCKET_ADDRESS to separate them deliberately.
+static String scim_panel_socket_instance_id ()
+{
+    const char *dpy = getenv ("DISPLAY");
+
+    if (!dpy || !*dpy) {
+        // No X server at all: a pure Wayland session, where the compositor
+        // socket is the only display identity available.
+        const char *wl = getenv ("WAYLAND_DISPLAY");
+
+        if (!wl || !*wl)
+            return String ();
+
+        String id (wl);
+
+        // May be an absolute path; the socket's own name identifies the
+        // compositor just as well and keeps the key short.
+        String::size_type slash = id.rfind ('/');
+
+        if (slash != String::npos)
+            id.erase (0, slash + 1);
+
+        return id;
+    }
+
+    String id (dpy);
+
+    // "host:display.screen" -> "display". The host is irrelevant to a local
+    // socket, and a second X screen does not warrant a panel of its own; what
+    // matters is that ":0", ":0.0" and "host:0" all agree on one key.
+    String::size_type colon = id.rfind (':');
+
+    if (colon != String::npos)
+        id.erase (0, colon + 1);
+
+    String::size_type dot = id.find ('.');
+
+    if (dot != String::npos)
+        id.erase (dot);
+
+    return id;
+}
+
+String scim_get_default_panel_socket_address ()
 {
     String address (SCIM_DEFAULT_PANEL_SOCKET_ADDRESS);
 
@@ -1215,7 +1368,7 @@ String scim_get_default_panel_socket_address (const String &display)
         address = String (env);
     }
 
-    if (address == "default")
+    if (is_default_address (address))
         address = SCIM_DEFAULT_PANEL_SOCKET_ADDRESS;
 
     SocketAddress sockaddr (address);
@@ -1223,31 +1376,21 @@ String scim_get_default_panel_socket_address (const String &display)
     if (!sockaddr.valid ())
         return String ();
 
-    String::size_type colon_pos = display.rfind (':');
-    String disp_name = display;
-    int    disp_num  = 0;
-
-    // Maybe It's a X11 DISPLAY name
-    if (colon_pos != String::npos) {
-        String::size_type dot_pos = display.find ('.', colon_pos+1);
-        // It has screen number
-        if (dot_pos != String::npos) {
-            disp_name = display.substr (0, dot_pos);
-        }
-        // FIXME: ignore remote X Server name.
-        disp_num = atoi (display.substr (colon_pos + 1, String::npos).c_str());
-    }
+    String instance = scim_panel_socket_instance_id ();
 
     if (sockaddr.get_family () == SCIM_SOCKET_LOCAL) {
-        for (size_t i = 0; i < disp_name.length(); ++i) {
-            if (disp_name[i] == '/') disp_name[i] = '_';
+        for (size_t i = 0; i < instance.length (); ++i) {
+            unsigned char c = static_cast<unsigned char> (instance[i]);
+            if (!isalnum (c) && c != '-' && c != '_' && c != '.')
+                instance[i] = '_';
         }
-        address = address + disp_name;
+        if (instance.length ())
+            address = address + String ("-") + instance;
     } else if (sockaddr.get_family () == SCIM_SOCKET_INET) {
         std::vector <String> varlist;
         scim_split_string_list (varlist, address, ':');
         if (varlist.size () == 3) {
-            int port = atoi (varlist [2].c_str ()) + disp_num;
+            int port = atoi (varlist [2].c_str ()) + atoi (instance.c_str ());
             char buf [10];
             snprintf (buf, 10, "%d", port);
             varlist [2] = String (buf);
@@ -1274,7 +1417,7 @@ String scim_get_default_helper_manager_socket_address ()
         address = String (env);
     }
 
-    if (address == "default")
+    if (is_default_address (address))
         address = SCIM_DEFAULT_HELPER_MANAGER_SOCKET_ADDRESS;
 
     return address;
@@ -1384,6 +1527,91 @@ scim_socket_accept_connection (uint32       &key,
         }
     }
     return String ("");
+}
+
+bool
+scim_socket_frontend_ready ()
+{
+    SocketAddress address;
+    SocketClient client;
+
+    uint32 magic;
+
+    address.set_address (scim_get_default_socket_frontend_address ());
+
+    if (!client.connect (address))
+        return false;
+
+    // Registers under its own type rather than as a ConnectionTester or as a
+    // "SocketIMEngine". A ConnectionTester is hung up on right after the
+    // handshake, so it could never ask for the factory list; a "SocketIMEngine"
+    // is served, but then counts as a real client, and its disconnect is what
+    // makes a --no-stay backend shut down -- so probing a backend would be what
+    // killed it. SocketFrontEnd serves this type and keeps it out of that count.
+    if (!scim_socket_open_connection (magic,
+                                      String ("SocketFrontEndProbe"),
+                                      String ("SocketFrontEnd"),
+                                      client,
+                                      1000))
+        return false;
+
+    Transaction trans;
+    trans.clear ();
+    trans.put_command (SCIM_TRANS_CMD_REQUEST);
+    trans.put_data (magic);
+    trans.put_command (SCIM_TRANS_CMD_GET_FACTORY_LIST);
+    trans.put_data (String (""));
+
+    if (!trans.write_to_socket (client))
+        return false;
+
+    int cmd;
+    std::vector<String> factories;
+
+    if (!trans.read_from_socket (client, 1000) ||
+        !trans.get_command (cmd) || cmd != SCIM_TRANS_CMD_REPLY ||
+        !trans.get_data (factories) ||
+        !trans.get_command (cmd) || cmd != SCIM_TRANS_CMD_OK)
+        return false;
+
+    return factories.size () > 0;
+}
+
+bool
+scim_socket_frontend_release ()
+{
+    SocketAddress address;
+    SocketClient client;
+
+    uint32 magic;
+
+    address.set_address (scim_get_default_socket_frontend_address ());
+
+    // As a probe, for the reason given above: a probe's own disconnect is not
+    // counted as a client leaving, so it neither keeps the backend up nor is
+    // what shuts it down.
+    if (!client.connect (address) ||
+        !scim_socket_open_connection (magic,
+                                      String ("SocketFrontEndProbe"),
+                                      String ("SocketFrontEnd"),
+                                      client,
+                                      1000))
+        return false;
+
+    Transaction trans;
+    trans.clear ();
+    trans.put_command (SCIM_TRANS_CMD_REQUEST);
+    trans.put_data (magic);
+    trans.put_command (SCIM_TRANS_CMD_EXIT);
+
+    if (!trans.write_to_socket (client))
+        return false;
+
+    // The backend may already be gone by the time it would answer.
+    int cmd;
+    return trans.read_from_socket (client, 1000) &&
+           trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_REPLY &&
+           trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_OK;
 }
 
 } // namespace scim

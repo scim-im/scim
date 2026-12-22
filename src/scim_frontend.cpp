@@ -26,16 +26,11 @@
 #define Uses_SCIM_FRONTEND
 #include "scim_private.h"
 #include "scim.h"
+#include "scim_stl_map.h"
 
 namespace scim {
 
-#if SCIM_USE_STL_EXT_HASH_MAP
-typedef __gnu_cxx::hash_map <int, IMEngineInstancePointer, __gnu_cxx::hash <int> >  IMEngineInstanceRepository;
-#elif SCIM_USE_STL_HASH_MAP
-typedef std::hash_map <int, IMEngineInstancePointer, std::::hash <int> >            IMEngineInstanceRepository;
-#else
-typedef std::map <int, IMEngineInstancePointer>                                     IMEngineInstanceRepository;
-#endif
+typedef scim_map <int, IMEngineInstancePointer>                          IMEngineInstanceRepository;
 
 class FrontEndBase::FrontEndBaseImpl
 {
@@ -221,6 +216,26 @@ FrontEndBase::get_factory_list_for_encoding (std::vector<String>& uuids, const S
     return uuids.size ();
 }
 
+void
+FrontEndBase::reload_disabled_factories ()
+{
+    // The reload logic lives on CommonBackEnd; other BackEndBase subclasses
+    // have no disabled-factory list to re-apply.
+    BackEndBase   *backend = m_impl->m_backend;   // Pointer<> -> raw
+    CommonBackEnd *cb      = dynamic_cast <CommonBackEnd *> (backend);
+    if (cb)
+        cb->reload_disabled_factories ();
+}
+
+void
+FrontEndBase::reload_filters ()
+{
+    BackEndBase   *backend = m_impl->m_backend;   // Pointer<> -> raw
+    CommonBackEnd *cb      = dynamic_cast <CommonBackEnd *> (backend);
+    if (cb)
+        cb->reload_filters ();
+}
+
 uint32
 FrontEndBase::get_factory_list_for_language (std::vector<String>& uuids, const String &language) const
 {
@@ -319,6 +334,14 @@ FrontEndBase::get_factory_icon_file (const String &uuid) const
 {
     IMEngineFactoryPointer factory = m_impl->m_backend->get_factory (uuid);
     if (!factory.null ()) return factory->get_icon_file ();
+    return String ();
+}
+
+String
+FrontEndBase::get_factory_symbol (const String &uuid) const
+{
+    IMEngineFactoryPointer factory = m_impl->m_backend->get_factory (uuid);
+    if (!factory.null ()) return factory->get_symbol ();
     return String ();
 }
 
@@ -584,84 +607,84 @@ FrontEndBase::update_client_capabilities (int id, unsigned int cap) const
 }
 
 void
-FrontEndBase::show_preedit_string (int id)
+FrontEndBase::show_preedit_string (int /* id */)
 {
 }
 void
-FrontEndBase::show_aux_string     (int id)
+FrontEndBase::show_aux_string     (int /* id */)
 {
 }
 void
-FrontEndBase::show_lookup_table   (int id)
+FrontEndBase::show_lookup_table   (int /* id */)
 {
 }
 void
-FrontEndBase::hide_preedit_string (int id)
+FrontEndBase::hide_preedit_string (int /* id */)
 {
 }
 void
-FrontEndBase::hide_aux_string     (int id)
+FrontEndBase::hide_aux_string     (int /* id */)
 {
 }
 void
-FrontEndBase::hide_lookup_table   (int id)
+FrontEndBase::hide_lookup_table   (int /* id */)
 {
 }
 void
-FrontEndBase::update_preedit_caret  (int id, int caret)
+FrontEndBase::update_preedit_caret  (int /* id */, int /* caret */)
 {
 }
 void
-FrontEndBase::update_preedit_string (int id, const WideString & str, const AttributeList & attrs)
+FrontEndBase::update_preedit_string (int /* id */, const WideString & /* str */, const AttributeList & /* attrs */)
 {
 }
 void
-FrontEndBase::update_aux_string     (int id, const WideString & str, const AttributeList & attrs)
+FrontEndBase::update_aux_string     (int /* id */, const WideString & /* str */, const AttributeList & /* attrs */)
 {
 }
 void
-FrontEndBase::update_lookup_table   (int id, const LookupTable & table)
+FrontEndBase::update_lookup_table   (int /* id */, const LookupTable & /* table */)
 {
 }
 void
-FrontEndBase::commit_string         (int id, const WideString & str)
+FrontEndBase::commit_string         (int /* id */, const WideString & /* str */)
 {
 }
 void
-FrontEndBase::forward_key_event      (int id, const KeyEvent & key)
+FrontEndBase::forward_key_event      (int /* id */, const KeyEvent & /* key */)
 {
 }
 void
-FrontEndBase::register_properties   (int id, const PropertyList & properties)
+FrontEndBase::register_properties   (int /* id */, const PropertyList & /* properties */)
 {
 }
 void
-FrontEndBase::update_property       (int id, const Property & property)
+FrontEndBase::update_property       (int /* id */, const Property & /* property */)
 {
 }
 void
-FrontEndBase::beep                  (int id)
+FrontEndBase::beep                  (int /* id */)
 {
 }
 void
-FrontEndBase::start_helper          (int id, const String &helper_uuid)
+FrontEndBase::start_helper          (int /* id */, const String &/* helper_uuid */)
 {
 }
 void
-FrontEndBase::stop_helper           (int id, const String &helper_uuid)
+FrontEndBase::stop_helper           (int /* id */, const String &/* helper_uuid */)
 {
 }
 void
-FrontEndBase::send_helper_event     (int id, const String &helper_uuid, const Transaction &trans)
+FrontEndBase::send_helper_event     (int /* id */, const String &/* helper_uuid */, const Transaction &/* trans */)
 {
 }
 bool
-FrontEndBase::get_surrounding_text  (int id, WideString &text, int &cursor, int maxlen_before, int maxlen_after)
+FrontEndBase::get_surrounding_text  (int /* id */, WideString &/* text */, int &/* cursor */, int /* maxlen_before */, int /* maxlen_after */)
 {
     return false;
 }
 bool
-FrontEndBase::delete_surrounding_text  (int id, int offset, int len)
+FrontEndBase::delete_surrounding_text  (int /* id */, int /* offset */, int /* len */)
 {
     return false;
 }

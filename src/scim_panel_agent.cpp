@@ -102,25 +102,11 @@ struct HelperClientStub {
     HelperClientStub (int i = 0, int r = 0) : id (i), ref (r) { }
 };
 
-#if SCIM_USE_STL_EXT_HASH_MAP
-typedef __gnu_cxx::hash_map <int, ClientInfo, __gnu_cxx::hash <int> >       ClientRepository;
-typedef __gnu_cxx::hash_map <int, HelperInfo, __gnu_cxx::hash <int> >       HelperInfoRepository;
-typedef __gnu_cxx::hash_map <uint32, String, __gnu_cxx::hash <unsigned int> > ClientContextUUIDRepository;
-typedef __gnu_cxx::hash_map <String, HelperClientStub, scim_hash_string>    HelperClientIndex;
-typedef __gnu_cxx::hash_map <String, std::vector < std::pair <uint32, String> >, scim_hash_string>    StartHelperICIndex;
-#elif SCIM_USE_STL_HASH_MAP
-typedef std::hash_map <int, ClientInfo, std::hash <int> >                   ClientRepository;
-typedef std::hash_map <int, HelperInfo, std::hash <int> >                   HelperInfoRepository;
-typedef std::hash_map <uint32, String, std::hash <unsigned int> >           ClientContextUUIDRepository;
-typedef std::hash_map <String, HelperClientStub, scim_hash_string>          HelperClientIndex;
-typedef std::hash_map <String, std::vector < std::pair <uint32, String> >, scim_hash_string>          StartHelperICIndex;
-#else
-typedef std::map <int, ClientInfo>                                          ClientRepository;
-typedef std::map <int, HelperInfo>                                          HelperInfoRepository;
-typedef std::map <uint32, String>                                           ClientContextUUIDRepository;
-typedef std::map <String, HelperClientStub>                                 HelperClientIndex;
-typedef std::map <String, std::vector < std::pair <uint32, String> > >                                StartHelperICIndex;
-#endif
+typedef scim_map <int, ClientInfo>                                ClientRepository;
+typedef scim_map <int, HelperInfo>                                HelperInfoRepository;
+typedef scim_map <uint32, String>                                 ClientContextUUIDRepository;
+typedef scim_map <String, HelperClientStub>                       HelperClientIndex;
+typedef scim_map <String, std::vector < std::pair <uint32, String> > >                      StartHelperICIndex;
 
 static uint32
 get_helper_ic (int client, uint32 context)
@@ -214,8 +200,8 @@ public:
           m_socket_timeout (scim_get_default_socket_timeout ()),
           m_current_socket_client (-1), m_current_client_context (0),
           m_last_socket_client (-1), m_last_client_context (0),
-          m_defaultFactoryInfo (PanelFactoryInfo (String (""), String (_("English/Keyboard")), String ("C"), String (SCIM_KEYBOARD_ICON_FILE))),
-          m_currentFactoryInfo (PanelFactoryInfo (String (""), String (_("English/Keyboard")), String ("C"), String (SCIM_KEYBOARD_ICON_FILE)))
+          m_currentFactoryInfo (PanelFactoryInfo (String (""), String (_("English/Keyboard")), String ("C"), String (SCIM_KEYBOARD_ICON_FILE), String (_("En")))),
+          m_defaultFactoryInfo (PanelFactoryInfo (String (""), String (_("English/Keyboard")), String ("C"), String (SCIM_KEYBOARD_ICON_FILE), String (_("En"))))
     {
         m_socket_server.signal_connect_accept (slot (this, &PanelAgentImpl::socket_accept_callback));
         m_socket_server.signal_connect_receive (slot (this, &PanelAgentImpl::socket_receive_callback));
@@ -228,7 +214,7 @@ public:
         m_display_name = display;
         m_should_resident = resident;
 
-        m_socket_address = scim_get_default_panel_socket_address (display);
+        m_socket_address = scim_get_default_panel_socket_address ();
 
         m_socket_server.shutdown ();
 
@@ -1194,7 +1180,7 @@ private:
 
     const ClientInfo & socket_get_client_info   (int client)
     {
-        static ClientInfo null_client = { 0, UNKNOWN_CLIENT };
+        static ClientInfo null_client = { 0, UNKNOWN_CLIENT, 0 };
 
         ClientRepository::iterator it = m_client_repository.find (client);
 
@@ -1251,7 +1237,8 @@ private:
 
         PanelFactoryInfo info;
         if (m_recv_trans.get_data (info.uuid) && m_recv_trans.get_data (info.name) &&
-            m_recv_trans.get_data (info.lang) && m_recv_trans.get_data (info.icon)) {
+            m_recv_trans.get_data (info.lang) && m_recv_trans.get_data (info.icon) &&
+            m_recv_trans.get_data (info.symbol)) {
             SCIM_DEBUG_MAIN(4) << "New Factory info uuid=" << info.uuid << " name=" << info.name << "\n";
             info.lang = scim_get_normalized_language (info.lang);
             m_currentFactoryInfo = info;            
@@ -1277,6 +1264,7 @@ private:
 		        m_send_trans.put_data (info.name);
 		        m_send_trans.put_data (info.lang);
 		        m_send_trans.put_data (info.icon);
+		        m_send_trans.put_data (info.symbol);
 		        m_send_trans.write_to_socket (client_socket);
 			
 				SCIM_DEBUG_MAIN (2) << "Forwarded message " << "SCIM_TRANS_CMD_PANEL_UPDATE_FACTORY_INFO" << "to " << it->first << "\n";
@@ -1317,6 +1305,7 @@ private:
         m_send_trans.put_data (m_currentFactoryInfo.name);
         m_send_trans.put_data (m_currentFactoryInfo.lang);
         m_send_trans.put_data (m_currentFactoryInfo.icon);
+        m_send_trans.put_data (m_currentFactoryInfo.symbol);
         m_send_trans.write_to_socket (client_socket);
         m_client_repository[client_id].awaitedTransCommand = 0;
         SCIM_DEBUG_MAIN (2) << "Forwarded message " << "SCIM_TRANS_CMD_PANEL_RETURN_CURRENT_FACTORY_INFO\n";
@@ -1339,7 +1328,8 @@ private:
         std::vector <PanelFactoryInfo> vec;
 		
         while (m_recv_trans.get_data (info.uuid) && m_recv_trans.get_data (info.name) &&
-               m_recv_trans.get_data (info.lang) && m_recv_trans.get_data (info.icon)) {
+               m_recv_trans.get_data (info.lang) && m_recv_trans.get_data (info.icon) &&
+               m_recv_trans.get_data (info.symbol)) {
             info.lang = scim_get_normalized_language (info.lang);
             vec.push_back (info);
         }
@@ -1369,6 +1359,7 @@ private:
 	                m_send_trans.put_data (menu [i].name);
 	                m_send_trans.put_data (menu [i].lang);
 	                m_send_trans.put_data (menu [i].icon);
+	                m_send_trans.put_data (menu [i].symbol);
 	            }
 		        m_send_trans.write_to_socket (client_socket);
 			
@@ -1646,7 +1637,7 @@ private:
         }
     }
 
-    void socket_helper_key_event_op (int client, int cmd)
+    void socket_helper_key_event_op (int /* client */, int cmd)
     {
         uint32 target_ic;
         String target_uuid;
@@ -1890,7 +1881,7 @@ private:
         unlock ();
     }
 
-    const String & get_focused_context (int &client, uint32 &context, bool force_last_context = false) const
+    const String & get_focused_context (int &client, uint32 &context, bool /* force_last_context */ = false) const
     {
         if (m_current_socket_client >= 0) {
             client = m_current_socket_client;

@@ -2,7 +2,7 @@
 .\"           2004,2006 Ming Hua <minghua@rice.edu>.
 .\" This man page is distributed under the same license as scim package.
 .\"
-.TH scim 1 "January 2006" "scim: 1.4.4" "scim manuals"
+.TH scim 1 "December 2026" "scim: 1.4.18" "scim manuals"
 .
 .SH NAME
 scim \(em smart common input method
@@ -15,6 +15,8 @@ scim \(em smart common input method
 .RB [ \-f " \fIfrontend\fR]"
 .RB [ \-\-no\-socket ]
 .RB [ \-d ]
+.br
+.B scim \-f ibus \-\- \-\-xml
 .br
 .B scim \-h
 .
@@ -37,9 +39,11 @@ same arguments.
 Use specified Config module.
 .TP
 .BR \-d " | " \-\-daemon
-Run as a daemon.
-The program will exit and leave a daemon in the background if invoked with
-this option.
+Run in the background as a supervisor process.
+It restarts its child processes if they exit abnormally; on a GNOME/IBus
+session it runs the input-source coordinator (which keeps the enabled SCIM
+engines and GNOME's input-source list in sync) instead of a frontend, unless
+\fBGTK_IM_MODULE\fR is "scim" or \fBXMODIFIERS\fR names SCIM.
 .TP
 .BR \-e " | " \-\-engines " \fImodule\fR[,\fImodule\fR]..."
 Use specified IMEngine modules.
@@ -51,7 +55,10 @@ All modules except the named one(s) will be loaded, separate module names with
 comma.
 .TP
 .BR \-f " | " \-\-frontend " \fImodule\fR"
-Use specified FrontEnd module.
+Use the specified FrontEnd module, e.g. \fBx11\fR, \fBsocket\fR, \fBwayland\fR
+or \fBibus\fR.
+When omitted, a suitable frontend is auto-detected from the session (for
+example \fBwayland\fR on a Wayland session).
 .TP
 .BR \-h " | " \-\-help
 Show summary of options.
@@ -61,75 +68,69 @@ Print the version number and list all the available modules, categorized in
 three groups \(em FrontEnd, Config and IMEngine.
 .TP
 .B \-\-no\-socket
-Do not start a socket FrondEnd module.
+Do not start a socket FrontEnd module.
+.TP
+.B \-\-xml
+A frontend argument, so pass it after \fB\-\-\fR and only with \fB\-f ibus\fR:
+print the IBus component manifest (one \fB<engine>\fR entry per installed SCIM
+engine) to standard output and exit, without connecting to IBus.
+Use it to (re)generate the installed component, e.g.
+.RS
+.IP
+.B scim \-f ibus \-\- \-\-xml > /usr/share/ibus/component/scim.xml
+.RE
+.IP
+after the set of installed engines changes.
+.TP
+.B \-\-ibus
+Only meaningful together with \fB\-f ibus\fR: run as an embedded IBus engine
+launched by \fBibus\-daemon\fR.
+This is used by the exec line of the installed IBus component and is not
+normally invoked by hand.
 .
 .SH ENVIRONMENT
-.TP
-.B XMODIFIERS
-Should be set to "@im=SCIM".
-Note that \fBXMODIFIERS\fR is case sensitive, and \fBscim\fR need uppercase.
-If you set it to lowercase, there will be no error message but \fBscim\fR
-won't work.
+These select SCIM for applications that do not reach it on their own: X11
+applications, and anything run under XWayland.
+Native Wayland applications on GTK3, GTK4 and Qt6 need none of them; the
+compositor starts SCIM as its input method.
+On GNOME, or any desktop where SCIM runs as an IBus engine, set none of them.
 .TP
 .B GTK_IM_MODULE
-GTK+ applications can use many different modules to connect with input
-methods, and SCIM can work in two different modes to provide input methods to
-GTK+ with two different modules.
-One is XIM mode, using the "xim" GTK IM module from GTK+ itself.
-The other is GTK IM mode, using the "scim" GTK IM module provided by SCIM
-platform.
-The environment variable \fBGTK_IM_MODULE\fR is used by GTK+ to specify which
-GTK IM module the application should use, to use SCIM's two modes, set
-\fBGTK_IM_MODULE\fR to "xim" or "scim" accordingly.
+Set to "scim" to use SCIM's GTK IM module.
+.TP
+.B QT_IM_MODULE
+Set to "scim" to use SCIM's Qt IM module.
+Qt has no other way to reach SCIM.
+.TP
+.B XMODIFIERS
+Set to "@im=SCIM" for XIM clients such as xterm and emacs.
+The name is case sensitive.
 .
 .SH EXAMPLES
-To use \fBscim\fR in XIM mode, execute the following commands in an X terminal
-(assuming Bourne style shell):
+For an X11 session, set these where the session reads them before it starts,
+such as \fI~/.xprofile\fR or \fI~/.config/environment.d/*.conf\fR, and log
+in again:
 .RS
-.B XMODIFIERS="@im=SCIM"
-.br
-.B export XMODIFIERS
-.br
-.B GTK_IM_MODULE="xim"
-.br
-.B export GTK_IM_MODULE
-.br
-.B scim \-d
-.br
-.RI < program >
-.br
+.nf
+.B GTK_IM_MODULE=scim
+.B QT_IM_MODULE=scim
+.B XMODIFIERS=@im=SCIM
+.fi
 .RE
-Now you can press Ctrl\-space to activate \fBscim\fR in the program you just
-started from X terminal.
-To avoid the inconvenience of having to start the program from X terminal,
-make sure you set \fBXMODIFIERS\fR and \fBGTK_IM_MODULE\fR before starting
-your X session.
 .PP
-To use \fBscim\fR in GTK IM mode, just start any GTK+ application, then right
-click in the application, choose "Input Methods \-> SCIM Input Method" in the
-pop\-up menu, and scim should automatically start.
-Alternatively, you can use the following commands to set scim as the default
-GTK IM module (again assuming Bourne style shell):
+A desktop with XDG autostart then starts \fBscim \-d\fR for you.
+A compositor without it, such as sway, starts it from its own configuration:
 .RS
-.B GTK_IM_MODULE="scim"
-.br
-.B export GTK_IM_MODULE
-.br
-.RI < gtk\-program >
+.B exec scim \-d
 .RE
-Here \fBscim\fR will also automatically start when you start your GTK+
-program.
-However, it's still a good idea to start \fBscim\fR explicitly even if you use
-GTK IM mode, because if only one application is using GTK IM mode, \fBscim\fR
-will automatically stop when you quit this application.
-Then when you start a new application, \fBscim\fR will start again, this can
-cause quite long delay for application start and quit, giving people the
-impression of "everything slows down when using scim".
 .PP
-The following command starts \fBscim\fR in daemon mode, using the simple
-configure module, Pinyin IM engine module, X11 frontend module:
+To use SCIM through IBus, generate the IBus component as described for
+\fB\-\-xml\fR above, log in again, and add SCIM's engines to the desktop's
+input sources.
+.PP
+To list the installed modules:
 .RS
-.B scim \-c simple \-e pinyin \-f x11 \-\-no\-socket \-d
+.B scim \-l
 .RE
 .
 .SH FILES
@@ -137,18 +138,18 @@ configure module, Pinyin IM engine module, X11 frontend module:
 .IR /etc/scim/global ", " /etc/scim/config
 Configuration file for system wide settings
 .TP
-.IR ~/.scim/global ", " ~/.scim/config
-User specific settings
+.IR ~/.config/scim/global ", " ~/.config/scim/config
+User specific settings (honoring
+.IR $XDG_CONFIG_HOME ).
+A legacy
+.I ~/.scim
+directory is still used if it exists and the new location does not.
 .
 .SH "SEE ALSO"
-There is a brief English README giving some introduction and tips about SCIM,
-in \fBDebian\fR system it's installed in \fI/usr/share/doc/scim/\fR and
-gzipped.
+.BR scim\-setup (1),
+.BR scim\-config\-agent (1)
 .PP
-\fBDebian\fR users should also read the \fINEWS.Debian\fR and
-\fIREADME.Debian\fR files in \fI/usr/share/doc/scim/\fR.
-There are also other README files in the same directory about using SCIM on a
-\fBDebian\fR system.
+The README shipped with SCIM covers setting it up on each kind of desktop.
 .
 .SH AUTHOR
 SCIM platform is written by James Su and many other contributors.

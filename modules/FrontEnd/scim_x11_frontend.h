@@ -27,10 +27,21 @@
  * $Id: scim_x11_frontend.h,v 1.56 2005/06/26 16:35:12 suzhe Exp $
  */
 
-#if !defined (__SCIM_X11_FRONTEND_H)
-#define __SCIM_X11_FRONTEND_H
+#pragma once
 
 #include "scim_stl_map.h"
+
+// The candidate UI interface only: header-only, no cairo and no D-Bus, so it is
+// available whatever was built, and the state calls below need no #ifdef.
+#include "scim_candidates_sink.h"
+
+#ifdef SCIM_HAS_CANDIDATES
+#include "scim_candidates_x11.h"
+#endif
+
+#ifdef SCIM_HAS_KIMPANEL
+#include "scim_kimpanel_agent.h"
+#endif
 
 using namespace scim;
 
@@ -38,13 +49,7 @@ class X11FrontEnd : public FrontEndBase
 {
 // first = UUID.
 // second= siid.
-#if SCIM_USE_STL_EXT_HASH_MAP
-    typedef __gnu_cxx::hash_map <String, int, scim_hash_string> DefaultInstanceMap;
-#elif SCIM_USE_STL_HASH_MAP
-    typedef std::hash_map <String, int, scim_hash_string>       DefaultInstanceMap;
-#else
-    typedef std::map <String, int>                              DefaultInstanceMap;
-#endif
+    typedef scim_map <String, int>                    DefaultInstanceMap;
 
     X11ICManager            m_ic_manager;
     XIMS                    m_xims;
@@ -54,6 +59,25 @@ class X11FrontEnd : public FrontEndBase
     String                  m_display_name;
 
     PanelClient             m_panel_client;
+
+#ifdef SCIM_HAS_CANDIDATES
+    // In-process Cairo candidate/preedit/aux renderer (own-Cairo UI). When
+    // open it draws the cursor-relative panel instead of forwarding those
+    // updates to scim-panel-gtk; the panel process keeps the chrome.
+    CandidatesUIX11              m_candidates_ui;
+#endif
+
+#ifdef SCIM_HAS_KIMPANEL
+    // KDE delegated candidate UI (D-Bus). When it connects it takes the
+    // preedit/aux/lookup updates instead of the Cairo renderer or the panel.
+    KimpanelAgent           m_kimpanel;
+#endif
+
+    // Whichever of the two above is in use, or null when neither is available
+    // and scim-panel-gtk draws the candidates instead. Everything pushes state at
+    // it without asking which; select_sink () is the only thing that changes it,
+    // and it can change while running, when a panel widget is added or removed.
+    CandidatesSink         *m_sink;
 
     X11IC                  *m_focus_ic;
 
@@ -70,9 +94,18 @@ class X11FrontEnd : public FrontEndBase
     int                     m_valid_key_mask;
 
     bool                    m_should_exit;
+    bool                    m_exit_requested;   // the panel said exit
+
+    // Waiting for a panel we launched to start listening, from the event loop
+    // rather than in a blocking call: the Wayland frontend can share this
+    // process and hold the seat's keyboard grab, so blocking here would hold
+    // every key on the desktop.
+    int                     m_panel_retry_fd;   // timerfd, -1 if it could not be made
+    int                     m_panel_retries;
 
     IConvert                m_iconv;
     ConfigPointer           m_config;
+    Connection              m_config_reload_connection;
 
     IMEngineFactoryPointer  m_fallback_factory;
     IMEngineInstancePointer m_fallback_instance;
@@ -117,6 +150,13 @@ protected:
 public:
     virtual void init (int argc, char **argv);
     virtual void run ();
+
+    // Cooperative-run interface: lets the launcher service this frontend in a
+    // shared select() loop alongside other frontends in one process.
+    bool poll_fds (std::vector<int> &fds);
+    void process_events ();
+    bool has_exited () const { return m_should_exit; }
+    bool exit_requested () const { return m_exit_requested; }
 
 private:
     String get_supported_locales (void);
@@ -168,6 +208,8 @@ private:
 
     void start_ic (X11IC *ic);
     void stop_ic (X11IC *ic);
+    void sink_take_down ();
+    void drop_ic (X11IC *ic);
 
     bool is_focused_ic    (int siid) { return validate_ic (m_focus_ic) && m_focus_ic->siid == siid; }
     bool is_inputing_ic   (int siid) { return is_focused_ic (siid) && m_focus_ic->xims_on; }
@@ -187,7 +229,6 @@ private:
 
     void panel_slot_reload_config (int context);
     void panel_slot_exit          (int context);
-    void panel_slot_update_lookup_table_page_size (int context, int page_size);
     void panel_slot_lookup_table_page_up (int context);
     void panel_slot_lookup_table_page_down (int context);
     void panel_slot_trigger_property (int context, const String &property);
@@ -205,12 +246,39 @@ private:
     void panel_req_show_help (const X11IC *ic);
     void panel_req_show_factory_menu (const X11IC *ic);
     void panel_req_focus_in (const X11IC *ic);
+    bool panel_open ();
+    void panel_start ();
+    void panel_retry ();
+    void panel_stop_retry ();
+    void panel_announce ();
     void panel_req_update_factory_info (const X11IC *ic);
     void panel_req_update_spot_location (const X11IC *ic);
 
     void reload_config_callback (const ConfigPointer &config);
 
     void fallback_commit_string_cb (IMEngineInstanceBase * si, const WideString & str);
+
+    // Choose between kimpanel and the Cairo renderer from what is available
+    // now, and hand over if that has changed. Called at startup and whenever a
+    // panel widget appears or goes away.
+    void select_sink ();
+
+    /** @name Sink -> frontend, whichever candidate UI is in use @{ */
+    void sink_select_candidate (int cand_index);
+    void sink_page_up ();
+    void sink_page_down ();
+    void sink_move_preedit_caret (int pos);
+    /** @} */
+
+#ifdef SCIM_HAS_CANDIDATES
+    bool use_candidates_ui () const { return m_candidates_ui.is_open (); }
+    // Apply the configured font/colors/shape to the renderer, then repaint. Not
+    // part of the sink: only a UI we draw ourselves has a theme to set.
+    void configure_candidates_ui ();
+#else
+    bool use_candidates_ui () const { return false; }
+    void configure_candidates_ui () { }
+#endif
 
 private:
     static int ims_protocol_handler (XIMS ims, IMProtocol *call_data);
@@ -219,8 +287,6 @@ private:
 
     static bool validate_ic (const X11IC * ic) { return ic && ic->icid > 0 && ic->siid >= 0; }
 };
-
-#endif
 
 /*
 vi:ts=4:nowrap:ai:expandtab

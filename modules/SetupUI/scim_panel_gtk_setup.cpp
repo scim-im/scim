@@ -4,7 +4,7 @@
 
 /*
  * Smart Common Input Method
- * 
+ *
  * Copyright (c) 2002-2005 James Su <suzhe@tsinghua.org.cn>
  *
  *
@@ -48,22 +48,21 @@ using namespace scim;
 #define scim_setup_module_query_changed   panel_gtk_setup_LTX_scim_setup_module_query_changed
 
 #define SCIM_CONFIG_PANEL_GTK_FONT                      "/Panel/Gtk/Font"
+#define SCIM_CONFIG_PANEL_GTK_COLOR_NORMAL_BG           "/Panel/Gtk/Color/NormalBackground"
+#define SCIM_CONFIG_PANEL_GTK_COLOR_NORMAL_TEXT         "/Panel/Gtk/Color/NormalText"
+#define SCIM_CONFIG_PANEL_GTK_COLOR_ACTIVE_BG           "/Panel/Gtk/Color/ActiveBackground"
+#define SCIM_CONFIG_PANEL_GTK_COLOR_ACTIVE_TEXT         "/Panel/Gtk/Color/ActiveText"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_ALWAYS_SHOW       "/Panel/Gtk/ToolBar/AlwaysShow"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_ALWAYS_HIDDEN     "/Panel/Gtk/ToolBar/AlwaysHidden"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_AUTO_SNAP         "/Panel/Gtk/ToolBar/AutoSnap"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_HIDE_TIMEOUT      "/Panel/Gtk/ToolBar/HideTimeout"
-#define SCIM_CONFIG_PANEL_GTK_TOOLBAR_POS_X             "/Panel/Gtk/ToolBar/POS_X"
-#define SCIM_CONFIG_PANEL_GTK_TOOLBAR_POS_Y             "/Panel/Gtk/ToolBar/POS_Y"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_FACTORY_ICON "/Panel/Gtk/ToolBar/ShowFactoryIcon"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_FACTORY_NAME "/Panel/Gtk/ToolBar/ShowFactoryName"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_STICK_ICON   "/Panel/Gtk/ToolBar/ShowStickIcon"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_MENU_ICON    "/Panel/Gtk/ToolBar/ShowMenuIcon"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_HELP_ICON    "/Panel/Gtk/ToolBar/ShowHelpIcon"
 #define SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_PROPERTY_LABEL "/Panel/Gtk/ToolBar/ShowPropertyLabel"
-#define SCIM_CONFIG_PANEL_GTK_LOOKUP_TABLE_EMBEDDED     "/Panel/Gtk/LookupTableEmbedded"
-#define SCIM_CONFIG_PANEL_GTK_LOOKUP_TABLE_VERTICAL     "/Panel/Gtk/LookupTableVertical"
 #define SCIM_CONFIG_PANEL_GTK_DEFAULT_STICKED           "/Panel/Gtk/DefaultSticked"
-#define SCIM_CONFIG_PANEL_GTK_SHOW_TRAY_ICON            "/Panel/Gtk/ShowTrayIcon"
 
 static GtkWidget * create_setup_window ();
 static void        load_config (const ConfigPointer &config);
@@ -97,7 +96,7 @@ extern "C" {
 
     String scim_setup_module_get_description (void)
     {
-        return String (_("A panel daemon based on GTK+-2.x library."));
+        return String (_("A panel daemon based on the GTK library."));
     }
 
     void scim_setup_module_load_config (const ConfigPointer &config)
@@ -126,17 +125,21 @@ static bool   __config_toolbar_show_factory_name = true;
 static bool   __config_toolbar_show_stick_icon   = false;
 static bool   __config_toolbar_show_menu_icon    = true;
 static bool   __config_toolbar_show_help_icon    = false;
-static bool   __config_toolbar_show_property_label = true;
-static bool   __config_lookup_table_embedded     = true;
-static bool   __config_lookup_table_vertical     = false;
+static bool   __config_toolbar_show_property_label = false;
 static bool   __config_default_sticked           = false;
-static bool   __config_show_tray_icon            = true;
 
 static String __config_font                      = "default";
 
+// Panel colors.  The candidate window's own colors live in the Candidates setup
+// page; it still falls back to these when it has none of its own.
+static String __config_panel_normal_bg               = "gray92";
+static String __config_panel_normal_text             = "black";
+static String __config_panel_active_bg               = "light blue";
+static String __config_panel_active_text             = "black";
+
 static bool   __have_changed                     = false;
 
-static GtkWidget * __widget_toolbar_show_behaviour    = 0;
+static GtkWidget * __widget_toolbar_show_behavior    = 0;
 static GtkWidget * __widget_toolbar_auto_snap         = 0;
 static GtkWidget * __widget_toolbar_hide_timeout      = 0;
 static GtkWidget * __widget_toolbar_show_factory_icon  = 0;
@@ -145,16 +148,12 @@ static GtkWidget * __widget_toolbar_show_stick_icon   = 0;
 static GtkWidget * __widget_toolbar_show_menu_icon   = 0;
 static GtkWidget * __widget_toolbar_show_help_icon    = 0;
 static GtkWidget * __widget_toolbar_show_property_label = 0;
-static GtkWidget * __widget_lookup_table_embedded     = 0;
-static GtkWidget * __widget_lookup_table_vertical     = 0;
 static GtkWidget * __widget_default_sticked           = 0;
-static GtkWidget * __widget_show_tray_icon            = 0;
 static GtkWidget * __widget_font                      = 0;
-
-#if GTK_CHECK_VERSION(2, 12, 0)
-#else
-static GtkTooltips * __widget_tooltips                = 0;
-#endif
+static GtkWidget * __widget_panel_normal_bg           = 0;
+static GtkWidget * __widget_panel_normal_text         = 0;
+static GtkWidget * __widget_panel_active_bg           = 0;
+static GtkWidget * __widget_panel_active_text         = 0;
 
 enum ToolbarShowFlavourType {
     SCIM_TOOLBAR_SHOW_ALWAYS,
@@ -162,7 +161,7 @@ enum ToolbarShowFlavourType {
     SCIM_TOOLBAR_SHOW_NEVER
 };
 
-static const char * __toolbar_show_behaviour_text[] = {
+static const char * __toolbar_show_behavior_text[] = {
     N_("Always"),
     N_("On demand"),
     N_("Never")
@@ -170,7 +169,7 @@ static const char * __toolbar_show_behaviour_text[] = {
 
 // Declaration of internal functions.
 static void
-on_default_toggle_button_toggled     (GtkToggleButton *togglebutton,
+on_default_check_button_toggled      (GtkCheckButton  *checkbutton,
                                       gpointer         user_data);
 
 static void
@@ -178,12 +177,22 @@ on_default_spin_button_changed       (GtkSpinButton   *spinbutton,
                                       gpointer         user_data);
 
 static void
-on_toolbar_show_behaviour_changed      (GtkComboBox     *combobox,
+on_toolbar_show_behavior_changed      (GObject         *object,
+                                      GParamSpec      *pspec,
                                       gpointer         user_data);
 
 static void
 on_font_selection_clicked            (GtkButton       *button,
                                       gpointer         user_data);
+
+static void
+on_panel_color_set                   (GObject         *object,
+                                      GParamSpec      *pspec,
+                                      gpointer         user_data);
+
+static void
+set_color_button                     (GtkWidget       *button,
+                                      const String    &color);
 
 static void
 setup_widget_value ();
@@ -202,164 +211,77 @@ create_setup_window ()
         GtkWidget *label;
         GtkWidget *hbox;
 
-#if GTK_CHECK_VERSION(2, 12, 0)
-#else
-        __widget_tooltips = gtk_tooltips_new ();
-#endif
-
         // Create the vbox for the first page.
-#if GTK_CHECK_VERSION(3, 0, 0)
         page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-#else
-        page = gtk_vbox_new (FALSE, 0);
-#endif
-        gtk_widget_show (page);
 
         vbox = page;
 
         // Create the ToolBar setup block.
         frame = gtk_frame_new (_("ToolBar"));
-        gtk_widget_show (frame);
-        gtk_box_pack_start (GTK_BOX (vbox), frame, FALSE, FALSE, 0);
-        gtk_container_set_border_width (GTK_CONTAINER (frame), 4);
+        gtk_widget_set_margin_start (frame, 4);
+        gtk_widget_set_margin_end (frame, 4);
+        gtk_widget_set_margin_top (frame, 4);
+        gtk_widget_set_margin_bottom (frame, 4);
+        gtk_box_append (GTK_BOX (vbox), frame);
 
-#if GTK_CHECK_VERSION(3, 4, 0)
         table = gtk_grid_new();
         gtk_grid_set_row_spacing (GTK_GRID (table), 4);
         gtk_grid_set_column_spacing (GTK_GRID (table), 8);
-#else
-        table = gtk_table_new (4, 2, FALSE);
-        gtk_table_set_row_spacings (GTK_TABLE (table), 4);
-        gtk_table_set_col_spacings (GTK_TABLE (table), 8);
-#endif
-        gtk_widget_show (table);
-        gtk_container_add (GTK_CONTAINER (frame), table);
+        gtk_frame_set_child (GTK_FRAME (frame), table);
 
-#if GTK_CHECK_VERSION(3, 0, 0)
         hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-#else
-        hbox = gtk_hbox_new (FALSE, 0);
-#endif
-        gtk_widget_show (hbox);
-
-#if GTK_CHECK_VERSION(3, 4, 0)
-        gtk_widget_set_halign (hbox, GTK_ALIGN_FILL);
-        gtk_grid_attach(GTK_GRID (table), hbox, 0, 0, 1, 1);
-#else
-        gtk_table_attach (GTK_TABLE (table), hbox, 0, 1, 0, 1,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-#endif
+        gtk_widget_set_hexpand (hbox, TRUE);
+        gtk_grid_attach (GTK_GRID (table), hbox, 0, 0, 1, 1);
 
         label = gtk_label_new_with_mnemonic (_("_Show:"));
-        gtk_widget_show (label);
-        gtk_box_pack_start (GTK_BOX (hbox), label, FALSE, FALSE, 0);
-#if GTK_CHECK_VERSION(3, 14, 0)
         gtk_widget_set_margin_start (label, 4);
         gtk_widget_set_margin_end (label, 4);
-#else
-        gtk_misc_set_padding (GTK_MISC (label), 4, 0);
-#endif
- 
-#if GTK_CHECK_VERSION(2, 24, 0)
-        __widget_toolbar_show_behaviour = gtk_combo_box_text_new ();
-        gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (__widget_toolbar_show_behaviour), 
-                                   _(__toolbar_show_behaviour_text[SCIM_TOOLBAR_SHOW_ALWAYS]));
-        gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (__widget_toolbar_show_behaviour),
-                                   _(__toolbar_show_behaviour_text[SCIM_TOOLBAR_SHOW_ON_DEMAND]));
-        gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (__widget_toolbar_show_behaviour),
-                                   _(__toolbar_show_behaviour_text[SCIM_TOOLBAR_SHOW_NEVER]));
-#else
-        __widget_toolbar_show_behaviour = gtk_combo_box_new_text ();
-        gtk_combo_box_append_text (GTK_COMBO_BOX (__widget_toolbar_show_behaviour), 
-                                   _(__toolbar_show_behaviour_text[SCIM_TOOLBAR_SHOW_ALWAYS]));
-        gtk_combo_box_append_text (GTK_COMBO_BOX (__widget_toolbar_show_behaviour),
-                                   _(__toolbar_show_behaviour_text[SCIM_TOOLBAR_SHOW_ON_DEMAND]));
-        gtk_combo_box_append_text (GTK_COMBO_BOX (__widget_toolbar_show_behaviour),
-                                   _(__toolbar_show_behaviour_text[SCIM_TOOLBAR_SHOW_NEVER]));
-#endif
-        gtk_widget_show (__widget_toolbar_show_behaviour);
-        gtk_box_pack_start (GTK_BOX (hbox), __widget_toolbar_show_behaviour, FALSE, FALSE, 0);
-        gtk_label_set_mnemonic_widget (GTK_LABEL (label), __widget_toolbar_show_behaviour);
+        gtk_box_append (GTK_BOX (hbox), label);
+
+        const char *show_choices[] = {
+            _(__toolbar_show_behavior_text[SCIM_TOOLBAR_SHOW_ALWAYS]),
+            _(__toolbar_show_behavior_text[SCIM_TOOLBAR_SHOW_ON_DEMAND]),
+            _(__toolbar_show_behavior_text[SCIM_TOOLBAR_SHOW_NEVER]),
+            0
+        };
+        __widget_toolbar_show_behavior = gtk_drop_down_new_from_strings (show_choices);
+        gtk_box_append (GTK_BOX (hbox), __widget_toolbar_show_behavior);
+        gtk_label_set_mnemonic_widget (GTK_LABEL (label), __widget_toolbar_show_behavior);
 
         __widget_toolbar_auto_snap = gtk_check_button_new_with_mnemonic (_("Auto s_nap"));
-        gtk_widget_show (__widget_toolbar_auto_snap);
-
         __widget_toolbar_show_factory_icon = gtk_check_button_new_with_mnemonic (_("Show _input method icon"));
-        gtk_widget_show (__widget_toolbar_show_factory_icon);
-
         __widget_toolbar_show_factory_name = gtk_check_button_new_with_mnemonic (_("Show inp_ut method name"));
-        gtk_widget_show (__widget_toolbar_show_factory_name);
 
-#if GTK_CHECK_VERSION(3, 4, 0)
         gtk_widget_set_halign (__widget_toolbar_auto_snap, GTK_ALIGN_FILL);
-        gtk_grid_attach(GTK_GRID (table), __widget_toolbar_auto_snap, 0, 1, 1, 1);
+        gtk_grid_attach (GTK_GRID (table), __widget_toolbar_auto_snap, 0, 1, 1, 1);
 
         gtk_widget_set_halign (__widget_toolbar_show_factory_icon, GTK_ALIGN_FILL);
-        gtk_grid_attach(GTK_GRID (table), __widget_toolbar_show_factory_icon, 0, 2, 1, 1);
+        gtk_grid_attach (GTK_GRID (table), __widget_toolbar_show_factory_icon, 0, 2, 1, 1);
 
         gtk_widget_set_halign (__widget_toolbar_show_factory_name, GTK_ALIGN_FILL);
-        gtk_grid_attach(GTK_GRID (table), __widget_toolbar_show_factory_name, 0, 3, 1, 1);
-#else
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_auto_snap, 0, 1, 1, 2,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_show_factory_icon, 0, 1, 2, 3,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_show_factory_name, 0, 1, 3, 4,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-#endif
+        gtk_grid_attach (GTK_GRID (table), __widget_toolbar_show_factory_name, 0, 3, 1, 1);
 
-
-
-#if GTK_CHECK_VERSION(3, 0, 0)
         hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-#else
-        hbox = gtk_hbox_new (FALSE, 0);
-#endif
-        gtk_widget_show (hbox);
-
-#if GTK_CHECK_VERSION(3, 4, 0)
-        gtk_widget_set_halign (hbox, GTK_ALIGN_FILL);
+        gtk_widget_set_hexpand (hbox, TRUE);
         gtk_grid_attach (GTK_GRID (table), hbox, 1, 0, 1, 1);
-#else
-        gtk_table_attach (GTK_TABLE (table), hbox, 1, 2, 0, 1,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-#endif
 
         label = gtk_label_new_with_mnemonic (_("Hide time_out:"));
-        gtk_widget_show (label);
-        gtk_box_pack_start (GTK_BOX (hbox), label, FALSE, FALSE, 0);
-#if GTK_CHECK_VERSION(3, 14, 0)
         gtk_widget_set_margin_start (label, 4);
         gtk_widget_set_margin_end (label, 4);
-#else
-        gtk_misc_set_padding (GTK_MISC (label), 4, 0);
-#endif
+        gtk_box_append (GTK_BOX (hbox), label);
 
         __widget_toolbar_hide_timeout = gtk_spin_button_new_with_range (0, 60, 1);
-        gtk_widget_show (__widget_toolbar_hide_timeout);
-        gtk_box_pack_start (GTK_BOX (hbox), __widget_toolbar_hide_timeout, FALSE, FALSE, 0);
+        gtk_box_append (GTK_BOX (hbox), __widget_toolbar_hide_timeout);
         gtk_spin_button_set_numeric (GTK_SPIN_BUTTON (__widget_toolbar_hide_timeout), TRUE);
         gtk_spin_button_set_snap_to_ticks (GTK_SPIN_BUTTON (__widget_toolbar_hide_timeout), TRUE);
         gtk_spin_button_set_digits (GTK_SPIN_BUTTON (__widget_toolbar_hide_timeout), 0);
         gtk_label_set_mnemonic_widget (GTK_LABEL (label), __widget_toolbar_hide_timeout);
 
         __widget_toolbar_show_stick_icon = gtk_check_button_new_with_mnemonic (_("Show s_tick icon"));
-        gtk_widget_show (__widget_toolbar_show_stick_icon);
-
         __widget_toolbar_show_menu_icon = gtk_check_button_new_with_mnemonic (_("Show m_enu icon"));
-        gtk_widget_show (__widget_toolbar_show_menu_icon);
-
         __widget_toolbar_show_help_icon = gtk_check_button_new_with_mnemonic (_("Show _help icon"));
-        gtk_widget_show (__widget_toolbar_show_help_icon);
-
         __widget_toolbar_show_property_label = gtk_check_button_new_with_mnemonic (_("Show _property label"));
-        gtk_widget_show (__widget_toolbar_show_property_label);
-#if GTK_CHECK_VERSION(3, 4, 0)
+
         gtk_widget_set_halign (__widget_toolbar_show_stick_icon, GTK_ALIGN_FILL);
         gtk_grid_attach (GTK_GRID (table), __widget_toolbar_show_stick_icon, 1, 1, 1, 1);
 
@@ -371,104 +293,89 @@ create_setup_window ()
 
         gtk_widget_set_halign (__widget_toolbar_show_property_label, GTK_ALIGN_FILL);
         gtk_grid_attach (GTK_GRID (table), __widget_toolbar_show_property_label, 0, 4, 1, 1);
-#else
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_show_stick_icon, 1, 2, 1, 2,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_show_menu_icon, 1, 2, 2, 3,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_show_help_icon, 1, 2, 3, 4,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-        gtk_table_attach (GTK_TABLE (table), __widget_toolbar_show_property_label, 0, 1, 4, 5,
-                          (GtkAttachOptions) (GTK_EXPAND | GTK_FILL),
-                          (GtkAttachOptions) (GTK_EXPAND), 4, 0);
-#endif
 
-
-#if GTK_CHECK_VERSION(3, 0, 0)
         hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-#else
-        hbox = gtk_hbox_new (FALSE, 8);
-#endif
-        gtk_widget_show (hbox);
-        gtk_box_pack_start (GTK_BOX (vbox), hbox, FALSE, FALSE, 0);
+        gtk_box_append (GTK_BOX (vbox), hbox);
 
-        // Create the Input Window setup block
-        frame = gtk_frame_new (_("Input window"));
-        gtk_widget_show (frame);
-        gtk_container_set_border_width (GTK_CONTAINER (frame), 4);
-        gtk_box_pack_start (GTK_BOX (hbox), frame, TRUE, TRUE, 0);
-
-#if GTK_CHECK_VERSION(3, 0, 0)
-        vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
-#else
-        vbox = gtk_vbox_new (FALSE, 4);
-#endif
-        gtk_widget_show (vbox);
-        gtk_container_add (GTK_CONTAINER (frame), vbox);
-
-        __widget_lookup_table_embedded = gtk_check_button_new_with_mnemonic (_("E_mbedded lookup table"));
-        gtk_widget_show (__widget_lookup_table_embedded);
-        gtk_box_pack_start (GTK_BOX (vbox), __widget_lookup_table_embedded, FALSE, FALSE, 0);
-
-        __widget_lookup_table_vertical = gtk_check_button_new_with_mnemonic (_("_Vertical lookup table"));
-        gtk_widget_show (__widget_lookup_table_vertical);
-        gtk_box_pack_start (GTK_BOX (vbox), __widget_lookup_table_vertical, FALSE, FALSE, 0);
+        // No "Input window" block here any more. The panel stopped drawing the
+        // preedit and the lookup table -- every transport renders its own now --
+        // so its two checkboxes ("embedded" and "vertical" lookup table) had
+        // nothing left to act on and only wrote keys nobody reads. Orientation
+        // moved to the candidates page, where the renderer that honours it lives.
 
         frame = gtk_frame_new (_("Misc"));
-        gtk_widget_show (frame);
-        gtk_container_set_border_width (GTK_CONTAINER (frame), 4);
-        gtk_box_pack_start (GTK_BOX (hbox), frame, TRUE, TRUE, 0);
+        gtk_widget_set_margin_start (frame, 4);
+        gtk_widget_set_margin_end (frame, 4);
+        gtk_widget_set_margin_top (frame, 4);
+        gtk_widget_set_margin_bottom (frame, 4);
+        gtk_widget_set_hexpand (frame, TRUE);
+        gtk_box_append (GTK_BOX (hbox), frame);
 
-#if GTK_CHECK_VERSION(3, 0, 0)
         vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
-#else
-        vbox = gtk_vbox_new (FALSE, 4);
-#endif
-        gtk_widget_show (vbox);
-        gtk_container_add (GTK_CONTAINER (frame), vbox);
-
-        __widget_show_tray_icon = gtk_check_button_new_with_mnemonic (_("Show tra_y icon"));
-        gtk_widget_show (__widget_show_tray_icon);
-        gtk_box_pack_start (GTK_BOX (vbox), __widget_show_tray_icon, FALSE, FALSE, 0);
+        gtk_frame_set_child (GTK_FRAME (frame), vbox);
 
         __widget_default_sticked = gtk_check_button_new_with_mnemonic (_("Stick _windows"));
-        gtk_widget_show (__widget_default_sticked);
-        gtk_box_pack_start (GTK_BOX (vbox), __widget_default_sticked, FALSE, FALSE, 0);
+        gtk_box_append (GTK_BOX (vbox), __widget_default_sticked);
 
-#if GTK_CHECK_VERSION(3, 0, 0)
         hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-#else
-        hbox = gtk_hbox_new (FALSE, 0);
-#endif
-        gtk_widget_show (hbox);
-        gtk_box_pack_start (GTK_BOX (vbox), hbox, TRUE, TRUE, 0);
+        gtk_box_append (GTK_BOX (vbox), hbox);
 
         label = gtk_label_new_with_mnemonic (_("_Font:"));
-        gtk_widget_show (label);
-        gtk_box_pack_start (GTK_BOX (hbox), label, FALSE, FALSE, 0);
-#if GTK_CHECK_VERSION(3, 14, 0)
         gtk_widget_set_margin_start (label, 4);
         gtk_widget_set_margin_end (label, 4);
-#else
-        gtk_misc_set_padding (GTK_MISC (label), 4, 0);
-#endif
+        gtk_box_append (GTK_BOX (hbox), label);
 
         __widget_font = gtk_button_new_with_label ("default");
-        gtk_widget_show (__widget_font);
-        gtk_container_set_border_width (GTK_CONTAINER (__widget_font), 4);
-        gtk_box_pack_start (GTK_BOX (hbox), __widget_font, FALSE, FALSE, 0);
+        gtk_box_append (GTK_BOX (hbox), __widget_font);
         gtk_label_set_mnemonic_widget (GTK_LABEL (label), __widget_font);
 
+        // Panel colors (written under /Panel/Gtk/Color/*).
+        frame = gtk_frame_new (_("Panel colors"));
+        gtk_widget_set_margin_start (frame, 4);
+        gtk_widget_set_margin_end (frame, 4);
+        gtk_widget_set_margin_top (frame, 4);
+        gtk_widget_set_margin_bottom (frame, 4);
+        gtk_widget_set_hexpand (frame, TRUE);
+        gtk_box_append (GTK_BOX (page), frame);
+
+        table = gtk_grid_new ();
+        gtk_grid_set_row_spacing (GTK_GRID (table), 4);
+        gtk_grid_set_column_spacing (GTK_GRID (table), 8);
+        gtk_widget_set_margin_start (table, 4);
+        gtk_widget_set_margin_end (table, 4);
+        gtk_widget_set_margin_top (table, 4);
+        gtk_widget_set_margin_bottom (table, 4);
+        gtk_frame_set_child (GTK_FRAME (frame), table);
+
+        {
+            struct { const char *label; GtkWidget **widget; String *cfg; } rows[] = {
+                { _("N_ormal background:"),   &__widget_panel_normal_bg,   &__config_panel_normal_bg   },
+                { _("No_rmal text:"),         &__widget_panel_normal_text, &__config_panel_normal_text },
+                { _("Se_lected background:"), &__widget_panel_active_bg,   &__config_panel_active_bg   },
+                { _("Selec_ted text:"),       &__widget_panel_active_text, &__config_panel_active_text },
+            };
+            for (int i = 0; i < 4; ++i) {
+                label = gtk_label_new_with_mnemonic (rows[i].label);
+                gtk_widget_set_halign (label, GTK_ALIGN_START);
+                gtk_grid_attach (GTK_GRID (table), label, 0, i, 1, 1);
+
+                *rows[i].widget = gtk_color_dialog_button_new (gtk_color_dialog_new ());
+                gtk_grid_attach (GTK_GRID (table), *rows[i].widget, 1, i, 1, 1);
+                gtk_label_set_mnemonic_widget (GTK_LABEL (label), *rows[i].widget);
+
+                g_signal_connect ((gpointer) *rows[i].widget, "notify::rgba",
+                                  G_CALLBACK (on_panel_color_set),
+                                  rows[i].cfg);
+            }
+        }
+
         // Connect all signals.
-        g_signal_connect ((gpointer) __widget_toolbar_show_behaviour, "changed",
-                          G_CALLBACK (on_toolbar_show_behaviour_changed),
+        g_signal_connect ((gpointer) __widget_toolbar_show_behavior, "notify::selected",
+                          G_CALLBACK (on_toolbar_show_behavior_changed),
                           NULL);
 
         g_signal_connect ((gpointer) __widget_toolbar_auto_snap, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_auto_snap);
 
         g_signal_connect ((gpointer) __widget_toolbar_hide_timeout, "value_changed",
@@ -476,52 +383,39 @@ create_setup_window ()
                           &__config_toolbar_hide_timeout);
 
         g_signal_connect ((gpointer) __widget_toolbar_show_factory_icon, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_show_factory_icon);
 
         g_signal_connect ((gpointer) __widget_toolbar_show_factory_name, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_show_factory_name);
 
         g_signal_connect ((gpointer) __widget_toolbar_show_stick_icon, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_show_stick_icon);
 
         g_signal_connect ((gpointer) __widget_toolbar_show_menu_icon, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_show_menu_icon);
 
         g_signal_connect ((gpointer) __widget_toolbar_show_help_icon, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_show_help_icon);
 
         g_signal_connect ((gpointer) __widget_toolbar_show_property_label, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_toolbar_show_property_label);
 
-        g_signal_connect ((gpointer) __widget_lookup_table_embedded, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
-                          &__config_lookup_table_embedded);
-
-        g_signal_connect ((gpointer) __widget_lookup_table_vertical, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
-                          &__config_lookup_table_vertical);
-
         g_signal_connect ((gpointer) __widget_default_sticked, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
+                          G_CALLBACK (on_default_check_button_toggled),
                           &__config_default_sticked);
-
-        g_signal_connect ((gpointer) __widget_show_tray_icon, "toggled",
-                          G_CALLBACK (on_default_toggle_button_toggled),
-                          &__config_show_tray_icon);
 
         g_signal_connect ((gpointer) __widget_font, "clicked",
                           G_CALLBACK (on_font_selection_clicked),
                           NULL);
 
         // Set all tooltips.
-#if GTK_CHECK_VERSION(2, 12, 0)
-        gtk_widget_set_tooltip_text (__widget_toolbar_show_behaviour,
+        gtk_widget_set_tooltip_text (__widget_toolbar_show_behavior,
                               _("If option \"Always\" is selected, "
                                 "the toolbar will always be shown on the screen. "
                                 "If option \"On demand\" is selected, it will only be shown when SCIM "
@@ -565,20 +459,6 @@ create_setup_window ()
                               _("If this option is checked, "
                                 "the text label of input method properties will be showed on the toolbar."));
 
-        gtk_widget_set_tooltip_text (__widget_lookup_table_embedded,
-                              _("If this option is checked, "
-                                "the lookup table will be embedded into "
-                                "the input window."));
-
-        gtk_widget_set_tooltip_text (__widget_lookup_table_vertical,
-                              _("If this option is checked, "
-                                "the lookup table will be displayed "
-                                "vertically."));
-
-        gtk_widget_set_tooltip_text (__widget_show_tray_icon,
-                              _("If this option is checked, "
-                                "the tray icon will be showed on the desktop's taskbar."));
-
         gtk_widget_set_tooltip_text (__widget_default_sticked,
                               _("If this option is checked, "
                                 "the toolbar, input and lookup table "
@@ -586,78 +466,7 @@ create_setup_window ()
                                 "its original position."));
 
         gtk_widget_set_tooltip_text (__widget_font,
-                              _("The font setting will be used in "
-                                "the input and lookup table windows."));
-#else
-        gtk_tooltips_set_tip (__widget_tooltips, __widget_toolbar_show_behaviour,
-                              _("If option \"Always\" is selected, "
-                                "the toolbar will always be shown on the screen. "
-                                "If option \"On demand\" is selected, it will only be shown when SCIM "
-                                "is activated. "
-                                "If option \"Never\" is selected, it will never be shown."), NULL);
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_auto_snap,
-                              _("If this option is checked, "
-                                "the toolbar will be snapped to "
-                                "the screen border.", NULL));
-
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_hide_timeout,
-                              _("The toolbar will be hidden out after "
-                                "this timeout is elapsed. "
-                                "This option is only valid when "
-                                "\"Always show\" is selected. "
-                                "Set to zero to disable this behavior.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_show_factory_icon,
-                              _("If this option is checked, "
-                                "the input method icon will be showed on the toolbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_show_factory_name,
-                              _("If this option is checked, "
-                                "the input method name will be showed on the toolbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_show_stick_icon,
-                              _("If this option is checked, "
-                                "the stick icon will be showed on the toolbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_show_menu_icon,
-                              _("If this option is checked, "
-                                "the menu icon will be showed on the toolbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_show_help_icon,
-                              _("If this option is checked, "
-                                "the help icon will be showed on the toolbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_toolbar_show_property_label,
-                              _("If this option is checked, "
-                                "the text label of input method properties will be showed on the toolbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_lookup_table_embedded,
-                              _("If this option is checked, "
-                                "the lookup table will be embedded into "
-                                "the input window.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_lookup_table_vertical,
-                              _("If this option is checked, "
-                                "the lookup table will be displayed "
-                                "vertically.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_show_tray_icon,
-                              _("If this option is checked, "
-                                "the tray icon will be showed on the desktop's taskbar.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_default_sticked,
-                              _("If this option is checked, "
-                                "the toolbar, input and lookup table "
-                                "windows will be sticked to "
-                                "its original position.", NULL));
-
-        gtk_tooltip_set_tip (__widget_tooltips, __widget_font,
-                              _("The font setting will be used in "
-                                "the input and lookup table windows.", NULL));
-#endif
-
+                              _("The font used by the panel windows."));
 
         window = page;
 
@@ -669,25 +478,25 @@ create_setup_window ()
 void
 setup_widget_value ()
 {
-    if (__widget_toolbar_show_behaviour) {
+    if (__widget_toolbar_show_behavior) {
         if (__config_toolbar_always_hidden) {
-            gtk_combo_box_set_active (
-                GTK_COMBO_BOX (__widget_toolbar_show_behaviour),
+            gtk_drop_down_set_selected (
+                GTK_DROP_DOWN (__widget_toolbar_show_behavior),
                 SCIM_TOOLBAR_SHOW_NEVER);
         } else if (__config_toolbar_always_show) {
-            gtk_combo_box_set_active (
-                GTK_COMBO_BOX (__widget_toolbar_show_behaviour),
+            gtk_drop_down_set_selected (
+                GTK_DROP_DOWN (__widget_toolbar_show_behavior),
                 SCIM_TOOLBAR_SHOW_ALWAYS);
         } else {
-            gtk_combo_box_set_active (
-                GTK_COMBO_BOX (__widget_toolbar_show_behaviour),
+            gtk_drop_down_set_selected (
+                GTK_DROP_DOWN (__widget_toolbar_show_behavior),
                 SCIM_TOOLBAR_SHOW_ON_DEMAND);
         }
     }
 
     if (__widget_toolbar_auto_snap) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_auto_snap),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_auto_snap),
             __config_toolbar_auto_snap);
     }
 
@@ -702,63 +511,45 @@ setup_widget_value ()
     }
 
     if (__widget_toolbar_show_factory_icon) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_show_factory_icon),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_show_factory_icon),
             __config_toolbar_show_factory_icon);
     }
 
     if (__widget_toolbar_show_factory_name) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_show_factory_name),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_show_factory_name),
             __config_toolbar_show_factory_name);
     }
 
     if (__widget_toolbar_show_stick_icon) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_show_stick_icon),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_show_stick_icon),
             __config_toolbar_show_stick_icon);
     }
 
     if (__widget_toolbar_show_menu_icon) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_show_menu_icon),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_show_menu_icon),
             __config_toolbar_show_menu_icon);
     }
 
     if (__widget_toolbar_show_help_icon) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_show_help_icon),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_show_help_icon),
             __config_toolbar_show_help_icon);
     }
 
     if (__widget_toolbar_show_property_label) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_toolbar_show_property_label),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_toolbar_show_property_label),
             __config_toolbar_show_property_label);
     }
 
-    if (__widget_lookup_table_embedded) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_lookup_table_embedded),
-            __config_lookup_table_embedded);
-    }
-
-    if (__widget_lookup_table_vertical) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_lookup_table_vertical),
-            __config_lookup_table_vertical);
-    }
-
     if (__widget_default_sticked) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_default_sticked),
+        gtk_check_button_set_active (
+            GTK_CHECK_BUTTON (__widget_default_sticked),
             __config_default_sticked);
-    }
-
-    if (__widget_show_tray_icon) {
-        gtk_toggle_button_set_active (
-            GTK_TOGGLE_BUTTON (__widget_show_tray_icon),
-            __config_show_tray_icon);
     }
 
     if (__widget_font) {
@@ -766,6 +557,11 @@ setup_widget_value ()
             GTK_BUTTON (__widget_font),
             __config_font.c_str ());
     }
+
+    if (__widget_panel_normal_bg)   set_color_button (__widget_panel_normal_bg,   __config_panel_normal_bg);
+    if (__widget_panel_normal_text) set_color_button (__widget_panel_normal_text, __config_panel_normal_text);
+    if (__widget_panel_active_bg)   set_color_button (__widget_panel_active_bg,   __config_panel_active_bg);
+    if (__widget_panel_active_text) set_color_button (__widget_panel_active_text, __config_panel_active_text);
 }
 
 void
@@ -802,21 +598,20 @@ load_config (const ConfigPointer &config)
         __config_toolbar_show_property_label =
             config->read (String (SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_PROPERTY_LABEL),
                           __config_toolbar_show_property_label);
-        __config_lookup_table_embedded =
-            config->read (String (SCIM_CONFIG_PANEL_GTK_LOOKUP_TABLE_EMBEDDED),
-                          __config_lookup_table_embedded);
-        __config_lookup_table_vertical =
-            config->read (String (SCIM_CONFIG_PANEL_GTK_LOOKUP_TABLE_VERTICAL),
-                          __config_lookup_table_vertical);
         __config_default_sticked =
             config->read (String (SCIM_CONFIG_PANEL_GTK_DEFAULT_STICKED),
                           __config_default_sticked);
-        __config_show_tray_icon =
-            config->read (String (SCIM_CONFIG_PANEL_GTK_SHOW_TRAY_ICON),
-                          __config_show_tray_icon);
         __config_font =
             config->read (String (SCIM_CONFIG_PANEL_GTK_FONT),
                           __config_font);
+        __config_panel_normal_bg =
+            config->read (String (SCIM_CONFIG_PANEL_GTK_COLOR_NORMAL_BG),   __config_panel_normal_bg);
+        __config_panel_normal_text =
+            config->read (String (SCIM_CONFIG_PANEL_GTK_COLOR_NORMAL_TEXT), __config_panel_normal_text);
+        __config_panel_active_bg =
+            config->read (String (SCIM_CONFIG_PANEL_GTK_COLOR_ACTIVE_BG),   __config_panel_active_bg);
+        __config_panel_active_text =
+            config->read (String (SCIM_CONFIG_PANEL_GTK_COLOR_ACTIVE_TEXT), __config_panel_active_text);
 
         setup_widget_value ();
 
@@ -848,16 +643,14 @@ save_config (const ConfigPointer &config)
                        __config_toolbar_show_help_icon);
         config->write (String (SCIM_CONFIG_PANEL_GTK_TOOLBAR_SHOW_PROPERTY_LABEL),
                        __config_toolbar_show_property_label);
-        config->write (String (SCIM_CONFIG_PANEL_GTK_LOOKUP_TABLE_EMBEDDED),
-                        __config_lookup_table_embedded);
-        config->write (String (SCIM_CONFIG_PANEL_GTK_LOOKUP_TABLE_VERTICAL),
-                       __config_lookup_table_vertical);
-        config->write (String (SCIM_CONFIG_PANEL_GTK_SHOW_TRAY_ICON),
-                       __config_show_tray_icon);
         config->write (String (SCIM_CONFIG_PANEL_GTK_DEFAULT_STICKED),
                        __config_default_sticked);
         config->write (String (SCIM_CONFIG_PANEL_GTK_FONT),
                        __config_font);
+        config->write (String (SCIM_CONFIG_PANEL_GTK_COLOR_NORMAL_BG),   __config_panel_normal_bg);
+        config->write (String (SCIM_CONFIG_PANEL_GTK_COLOR_NORMAL_TEXT), __config_panel_normal_text);
+        config->write (String (SCIM_CONFIG_PANEL_GTK_COLOR_ACTIVE_BG),   __config_panel_active_bg);
+        config->write (String (SCIM_CONFIG_PANEL_GTK_COLOR_ACTIVE_TEXT), __config_panel_active_text);
 
         __have_changed = false;
     }
@@ -882,23 +675,23 @@ on_default_spin_button_changed (GtkSpinButton *spinbutton,
 }
 
 static void
-on_default_toggle_button_toggled (GtkToggleButton *togglebutton,
-                                  gpointer         user_data)
+on_default_check_button_toggled (GtkCheckButton *checkbutton,
+                                 gpointer        user_data)
 {
     bool *toggle = static_cast<bool*> (user_data);
 
     if (toggle) {
-        *toggle = gtk_toggle_button_get_active (togglebutton);
+        *toggle = gtk_check_button_get_active (checkbutton);
         __have_changed = true;
     }
 }
 
 static void
-on_toolbar_show_behaviour_changed (GtkComboBox *combobox,
-                                 gpointer     user_data)
+on_toolbar_show_behavior_changed (GObject     *object,
+                                 GParamSpec  */* pspec */,
+                                 gpointer     /* user_data */)
 {
-    gint active;
-    active  = gtk_combo_box_get_active (combobox);
+    guint active = gtk_drop_down_get_selected (GTK_DROP_DOWN (object));
 
     switch (active) {
         case SCIM_TOOLBAR_SHOW_ALWAYS:
@@ -972,60 +765,103 @@ on_toolbar_show_behaviour_changed (GtkComboBox *combobox,
 }
 
 static void
-on_font_selection_clicked (GtkButton *button,
-                           gpointer   user_data)
+font_chosen_cb (GObject *source, GAsyncResult *result, gpointer /* user_data */)
 {
-#if GTK_CHECK_VERSION(3, 2, 0)
-    GtkWidget *font_selection = gtk_font_chooser_dialog_new (_("Select Interface Font"), NULL);
-    gint result;
+    // Null when the user dismissed the dialog, which is not an error worth
+    // reporting -- the configured font simply stays as it was.
+    PangoFontDescription *desc = gtk_font_dialog_choose_font_finish (
+        GTK_FONT_DIALOG (source), result, NULL);
 
-    if (__config_font != "default") {
-        gtk_font_chooser_set_font(
-            GTK_FONT_CHOOSER (font_selection),
-            __config_font.c_str ());
+    if (desc) {
+        gchar *fontname = pango_font_description_to_string (desc);
+
+        if (fontname) {
+            __config_font = String (fontname);
+            g_free (fontname);
+
+            gtk_button_set_label (
+                GTK_BUTTON (__widget_font),
+                __config_font.c_str ());
+
+            __have_changed = true;
+        }
+        pango_font_description_free (desc);
     }
 
-    result = gtk_dialog_run (GTK_DIALOG (font_selection));
+    g_object_unref (source);
+}
 
-    if (result == GTK_RESPONSE_OK) {
-        gchar *fontname = gtk_font_chooser_get_font ( GTK_FONT_CHOOSER (font_selection));
-        __config_font = String (fontname);
-        g_free(fontname);
+static void
+on_font_selection_clicked (GtkButton *button,
+                           gpointer   /* user_data */)
+{
+    GtkFontDialog *dialog = gtk_font_dialog_new ();
+    GtkRoot       *root = gtk_widget_get_root (GTK_WIDGET (button));
 
-        gtk_button_set_label (
-            GTK_BUTTON (__widget_font),
-            __config_font.c_str ());
+    gtk_font_dialog_set_title (dialog, _("Select Interface Font"));
 
-        __have_changed = true;
+    PangoFontDescription *initial = 0;
+    if (__config_font != "default")
+        initial = pango_font_description_from_string (__config_font.c_str ());
+
+    // The dialog runs itself and reports back; font_chosen_cb owns it from here.
+    gtk_font_dialog_choose_font (
+        dialog,
+        (root && GTK_IS_WINDOW (root)) ? GTK_WINDOW (root) : 0,
+        initial, 0, font_chosen_cb, 0);
+
+    if (initial)
+        pango_font_description_free (initial);
+}
+
+// Parse a color string (X11/CSS name or #rrggbb) the same way the candidate
+// renderer does (Pango), and show it in the color button.
+static void
+set_color_button (GtkWidget *button, const String &color)
+{
+    GdkRGBA rgba = { 0.5, 0.5, 0.5, 1.0 };
+    PangoColor pc;
+
+    if (color.length () && pango_color_parse (&pc, color.c_str ())) {
+        rgba.red   = pc.red   / 65535.0;
+        rgba.green = pc.green / 65535.0;
+        rgba.blue  = pc.blue  / 65535.0;
+        rgba.alpha = 1.0;
     }
 
-    gtk_widget_destroy (font_selection);
-#else
-    GtkWidget *font_selection = gtk_font_selection_dialog_new (_("Select Interface Font"));
-    gint result;
+    gtk_color_dialog_button_set_rgba (GTK_COLOR_DIALOG_BUTTON (button), &rgba);
+}
 
-    if (__config_font != "default") {
-        gtk_font_selection_dialog_set_font_name (
-            GTK_FONT_SELECTION_DIALOG (font_selection),
-            __config_font.c_str ());
-    }
+// Read a color button as #rrggbb, which the panel and the candidate renderer's
+// pango_color_parse both read back.
+static String
+color_button_hex (GtkWidget *button)
+{
+    const GdkRGBA *rgba =
+        gtk_color_dialog_button_get_rgba (GTK_COLOR_DIALOG_BUTTON (button));
+    if (!rgba)
+        return String ("#000000");
 
-    result = gtk_dialog_run (GTK_DIALOG (font_selection));
+    gchar *hex = g_strdup_printf ("#%02x%02x%02x",
+        (int) (CLAMP (rgba->red,   0.0, 1.0) * 255.0 + 0.5),
+        (int) (CLAMP (rgba->green, 0.0, 1.0) * 255.0 + 0.5),
+        (int) (CLAMP (rgba->blue,  0.0, 1.0) * 255.0 + 0.5));
+    String s (hex);
+    g_free (hex);
+    return s;
+}
 
-    if (result == GTK_RESPONSE_OK) {
-        __config_font = String (
-                            gtk_font_selection_dialog_get_font_name (
-                                GTK_FONT_SELECTION_DIALOG (font_selection)));
+static void
+on_panel_color_set (GObject    *object,
+                    GParamSpec */* pspec */,
+                    gpointer    user_data)
+{
+    String *cfg = static_cast<String *> (user_data);
+    if (!cfg)
+        return;
 
-        gtk_button_set_label (
-            GTK_BUTTON (__widget_font),
-            __config_font.c_str ());
-
-        __have_changed = true;
-    }
-
-    gtk_widget_destroy (font_selection);
-#endif
+    *cfg = color_button_hex (GTK_WIDGET (object));
+    __have_changed = true;
 }
 
 /*

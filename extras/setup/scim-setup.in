@@ -30,4 +30,4 @@ datadir=@datadir@
 sysconfdir=@sysconfdir@
 datarootdir=@datarootdir@
 
-@SCIM_LIBEXECDIR@/scim-helper-launcher setup 8034d025-bdfc-4a10-86a4-82b9461b32b0 $*
+exec @SCIM_LIBEXECDIR@/scim-helper-launcher setup 8034d025-bdfc-4a10-86a4-82b9461b32b0 "$@"

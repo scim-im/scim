@@ -30,8 +30,7 @@
  * $Id: scim_global_config.h,v 1.4 2005/01/10 08:30:54 suzhe Exp $
  */
 
-#ifndef __SCIM_GLOBAL_CONFIG_H
-#define __SCIM_GLOBAL_CONFIG_H
+#pragma once
 
 namespace scim {
 /**
@@ -160,11 +159,19 @@ void scim_global_config_reset (const String &key);
  */
 bool scim_global_config_flush ();
 
+/**
+ * @brief Reload the global config from disk.
+ *
+ * Re-reads the system and user global config files, so changes written by
+ * another process (e.g. scim-setup toggling the disabled IMEngine list) become
+ * visible.  Any pending, not-yet-flushed writes made in this process are
+ * preserved on top of the reloaded values.
+ */
+void scim_global_config_reload ();
+
 /** @} */
 } // namespace scim
 
-#endif //__SCIM_GLOBAL_CONFIG_H
 /*
 vi:ts=4:nowrap:ai:expandtab
 */
-

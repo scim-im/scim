@@ -33,6 +33,7 @@ namespace scim {
 IMEngineModule::IMEngineModule ()
     : m_imengine_init (0),
       m_imengine_create_factory (0),
+      m_imengine_refresh (0),
       m_number_of_factories (0)
 {
 }
@@ -40,6 +41,7 @@ IMEngineModule::IMEngineModule ()
 IMEngineModule::IMEngineModule (const String &name, const ConfigPointer &config)
     : m_imengine_init (0),
       m_imengine_create_factory (0),
+      m_imengine_refresh (0),
       m_number_of_factories (0)
 {
     load (name, config);
@@ -62,15 +64,21 @@ IMEngineModule::load (const String &name, const ConfigPointer &config)
             m_module.unload ();
             m_imengine_init = 0;
             m_imengine_create_factory = 0;
+            m_imengine_refresh = 0;
             m_number_of_factories = 0;
             return false;
         }
+
+        // Optional.
+        m_imengine_refresh =
+            (IMEngineModuleRefreshFunc) m_module.symbol ("scim_imengine_module_refresh");
 
         m_number_of_factories = m_imengine_init (config);
     } catch (...) {
         m_module.unload ();
         m_imengine_init = 0;
         m_imengine_create_factory = 0;
+        m_imengine_refresh = 0;
         m_number_of_factories = 0;
         return false;
     }
@@ -98,6 +106,25 @@ IMEngineModule::create_factory (unsigned int engine) const
         return m_imengine_create_factory (engine);
 
     return IMEngineFactoryPointer (0);
+}
+
+bool
+IMEngineModule::refresh ()
+{
+    if (!m_module.valid () || !m_imengine_refresh)
+        return false;
+
+    unsigned int number = m_number_of_factories;
+    bool changed = false;
+
+    try {
+        changed = m_imengine_refresh (&number);
+    } catch (...) {
+        return false;
+    }
+
+    m_number_of_factories = number;
+    return changed;
 }
 
 unsigned int

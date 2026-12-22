@@ -18,4 +18,4 @@
 MAINTAINERCLEANFILES	= Makefile.in
 CLEANFILES		= *.bak
 
-SUBDIRS			= panel gtk_immodule/gtk2 gtk_immodule/gtk3 immodules setup
+SUBDIRS			= panel immodule/gtk immodule/gtk2 immodule/gtk3 immodule/gtk4 immodule/qt immodule/qt5 immodule/qt6 setup

@@ -27,8 +27,7 @@
  * $Id: scim_frontend.h,v 1.42 2005/10/06 18:02:06 liuspider Exp $
  */
 
-#ifndef __SCIM_FRONTEND_H
-#define __SCIM_FRONTEND_H
+#pragma once
 
 namespace scim {
 
@@ -197,6 +196,14 @@ protected:
     String get_factory_icon_file (const String &uuid) const;
 
     /**
+     * @brief get the short symbol of an IMEngine factory.
+     * @param uuid the uuid of the IMEngine factory
+     * @return the symbol of the IMEngine factory, see
+     *         IMEngineFactoryBase::get_symbol ().
+     */
+    String get_factory_symbol (const String &uuid) const;
+
+    /**
      * @brief get the supported locales of an IMEngine  factory.
      * @param uuid the uuid of the IMEngine factory
      * @return a comma separated list of the supported locales.
@@ -224,6 +231,25 @@ protected:
      * @return a comman separated list of all supported locales.
      */
     String get_all_locales () const;
+
+    /**
+     * @brief Re-apply the disabled IMEngine factory list.
+     *
+     * Asks the backend to re-read /DisabledIMEngineFactories and reconcile its
+     * loaded factories (see CommonBackEnd::reload_disabled_factories). A no-op
+     * for backends that are not a CommonBackEnd. Lets a frontend refresh the
+     * enabled-engine set without restarting when the config changes.
+     */
+    void reload_disabled_factories ();
+
+    /**
+     * @brief Re-apply the filter configuration to the backend's factories.
+     *
+     * Asks the backend to rebuild the filter chains of its loaded factories
+     * (see CommonBackEnd::reload_filters). A no-op for backends that are not a
+     * CommonBackEnd.
+     */
+    void reload_filters ();
 
     // IMEngine instance related functions.
 
@@ -600,7 +626,6 @@ public:
 
 } // namespace scim
 
-#endif //__SCIM_FRONTEND_H
 
 /*
 vi:ts=4:nowrap:ai:expandtab

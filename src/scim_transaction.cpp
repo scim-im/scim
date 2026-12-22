@@ -150,7 +150,7 @@ Transaction::read_from_socket (const Socket &socket, int timeout)
         int nbytes;
 
         nbytes = socket.read_with_timeout (buf, sizeof (uint32) * 2, timeout);
-        if (nbytes < sizeof (uint32) * 2)
+        if (nbytes < (int) (sizeof (uint32) * 2))
             return false;
 
         sign1 = scim_bytestouint32 (buf);
@@ -161,7 +161,7 @@ Transaction::read_from_socket (const Socket &socket, int timeout)
 
         if (sign2 == SCIM_TRANS_MAGIC) {
             nbytes = socket.read_with_timeout (buf, sizeof (uint32), timeout);
-            if (nbytes < sizeof (uint32))
+            if (nbytes < (int) sizeof (uint32))
                 return false;
             size = scim_bytestouint32 (buf);
         } else {
@@ -169,7 +169,7 @@ Transaction::read_from_socket (const Socket &socket, int timeout)
         }
 
         nbytes = socket.read_with_timeout (buf, sizeof (uint32), timeout);
-        if (nbytes < sizeof (uint32))
+        if (nbytes < (int) sizeof (uint32))
             return false;
 
         checksum = scim_bytestouint32 (buf);
@@ -231,7 +231,9 @@ Transaction::read_from_buffer (const void *buf, size_t bufsize)
 {
     const unsigned char * cbuf = static_cast <const unsigned char *> (buf);
 
-    if (valid () && buf &&
+    // The header has to be there before any of it is read, and before the
+    // size check below subtracts its length from bufsize, which would wrap.
+    if (valid () && buf && bufsize >= SCIM_TRANS_HEADER_SIZE &&
         scim_bytestouint32 (cbuf) == 0 &&
         scim_bytestouint32 (cbuf + sizeof (uint32)) == SCIM_TRANS_MAGIC &&
         scim_bytestouint32 (cbuf + sizeof (uint32) * 2) <= bufsize - SCIM_TRANS_HEADER_SIZE) {
@@ -239,15 +241,26 @@ Transaction::read_from_buffer (const void *buf, size_t bufsize)
         uint32 size = scim_bytestouint32 (cbuf + sizeof (uint32) * 2) + SCIM_TRANS_HEADER_SIZE;
         uint32 checksum = scim_bytestouint32 (cbuf + sizeof (uint32) * 3);
 
-        if (m_holder->m_buffer_size < size)
-            m_holder->request_buffer_size (size - m_holder->m_buffer_size);
+        // request_buffer_size () makes room for that many bytes past the
+        // write position, so start it at 0 to make room for the whole copy.
+        // Asking for size - m_buffer_size, as this used to, was measured from
+        // the wrong place and usually grew nothing, so a transaction larger
+        // than the buffer was copied past its end.
+        m_holder->m_write_pos = 0;
+        m_holder->request_buffer_size (size);
 
         memcpy (m_holder->m_buffer, buf, size);
 
-        m_holder->m_write_pos = SCIM_TRANS_HEADER_SIZE;
+        // As read_from_socket () does: the data ends where the copy does, and
+        // the checksum covers it. Ending it at the header, as this used to,
+        // checked an empty range and failed every transaction with data.
+        m_holder->m_write_pos = size;
+        m_reader->rewind ();
 
         if (checksum == m_holder->calc_checksum ())
             return true;
+
+        m_holder->m_write_pos = SCIM_TRANS_HEADER_SIZE;
     }
     return false;
 }
@@ -406,7 +419,7 @@ Transaction::put_data (const LookupTable &table)
 
     //Can be page down.
     if (table.get_current_page_start () + table.get_current_page_size () <
-        table.number_of_candidates ())
+        (int) table.number_of_candidates ())
         stat |= 2;
 
     //Cursor is visible.
@@ -423,11 +436,11 @@ Transaction::put_data (const LookupTable &table)
     m_holder->m_buffer [m_holder->m_write_pos++] = (unsigned char) table.get_cursor_pos_in_current_page ();
 
     // Store page labels.
-    for (i = 0; i < table.get_current_page_size (); ++i)
+    for (i = 0; i < (size_t) table.get_current_page_size (); ++i)
         put_data (table.get_candidate_label (i));
 
     // Store page candidates, attributes.
-    for (i = 0; i < table.get_current_page_size (); ++i) {
+    for (i = 0; i < (size_t) table.get_current_page_size (); ++i) {
         put_data (table.get_candidate_in_current_page (i));
         put_data (table.get_attributes_in_current_page (i));
     }

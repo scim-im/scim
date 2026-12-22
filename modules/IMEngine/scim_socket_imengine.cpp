@@ -44,11 +44,10 @@
 #define scim_module_exit                    socket_LTX_scim_module_exit
 #define scim_imengine_module_init           socket_LTX_scim_imengine_module_init
 #define scim_imengine_module_create_factory socket_LTX_scim_imengine_module_create_factory
+#define scim_imengine_module_refresh        socket_LTX_scim_imengine_module_refresh
 
 #define SCIM_CONFIG_IMENGINE_SOCKET_TIMEOUT "/IMEngine/Socket/Timeout"
 #define SCIM_CONFIG_IMENGINE_SOCKET_ADDRESS "/IMEngine/Socket/Address"
-
-#define SCIM_SOCKET_FRONTEND_DEF_ADDRESS    "local:/tmp/scim-socket-frontend"
 
 #ifndef SCIM_TEMPDIR
   #define SCIM_TEMPDIR "/tmp"
@@ -58,13 +57,7 @@ using namespace scim;
 
 class scim::SocketIMEngineGlobal
 {
-#if SCIM_USE_STL_EXT_HASH_MAP
-typedef __gnu_cxx::hash_map <String, String, scim_hash_string> IconRepository;
-#elif SCIM_USE_STL_HASH_MAP
-typedef std::hash_map <String, String, scim_hash_string> IconRepository;
-#else
-typedef std::map <String, String> IconRepository;
-#endif
+typedef scim_map <String, String> IconRepository;
 
     SocketClient             m_socket_client;
     SocketAddress            m_socket_address;
@@ -84,6 +77,7 @@ public:
     bool            create_connection ();
     unsigned int    number_of_factories ();
     SocketFactory * create_factory (unsigned int index);
+    bool            refresh_factories ();
 
     void            init_transaction (Transaction &trans);
     bool            send_transaction (Transaction &trans);
@@ -96,6 +90,7 @@ public:
 private:
     void            init ();
     void            destroy ();
+    bool            fetch_factories (std::vector<String> &uuids);
 
     void            destroy_all_icons ();
 };
@@ -117,7 +112,7 @@ extern "C" {
         }
     }
 
-    unsigned int scim_imengine_module_init (const ConfigPointer &config)
+    unsigned int scim_imengine_module_init (const ConfigPointer &/* config */)
     {
         if (global)
             return global->number_of_factories ();
@@ -137,6 +132,14 @@ extern "C" {
         }
 
         return sf;
+    }
+
+    bool scim_imengine_module_refresh (unsigned int *number_of_factories)
+    {
+        bool changed = global && global->refresh_factories ();
+        if (number_of_factories)
+            *number_of_factories = global ? global->number_of_factories () : 0;
+        return changed;
     }
 }
 
@@ -176,26 +179,51 @@ SocketIMEngineGlobal::init ()
     SCIM_DEBUG_IMENGINE(2) << " Connected to SocketFrontEnd (" << address
                          << ") MagicKey (" << m_socket_magic_key << ").\n";
 
-    // Init the connection, and get IMEngineFactory list.
-    Transaction trans;
-
-    // Get IMEngineFactory list.
-    init_transaction (trans);
-
-    trans.put_command (SCIM_TRANS_CMD_GET_FACTORY_LIST);
-    trans.put_data (String (""));
-    if (!send_transaction (trans))
-        return;
-
-    int cmd;
-    if (trans.read_from_socket (m_socket_client, m_socket_timeout) &&
-        trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_REPLY &&
-        trans.get_data (m_peer_factories) &&
-        trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_OK) {
-
+    if (fetch_factories (m_peer_factories))
         SCIM_DEBUG_IMENGINE(2) << " Found " << m_peer_factories.size ()
             << " IMEngine Factories.\n";
-    }
+}
+
+// The uuids of the factories the backend serves right now.
+bool
+SocketIMEngineGlobal::fetch_factories (std::vector<String> &uuids)
+{
+    Transaction trans;
+    int cmd;
+
+    init_transaction (trans);
+    trans.put_command (SCIM_TRANS_CMD_GET_FACTORY_LIST);
+    trans.put_data (String (""));
+
+    return send_transaction (trans) &&
+           trans.read_from_socket (m_socket_client, m_socket_timeout) &&
+           trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_REPLY &&
+           trans.get_data (uuids) &&
+           trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_OK;
+}
+
+// The list fetched at init is a snapshot: the backend loads and drops factories
+// as engines are enabled and disabled, and a factory it loaded later was out of
+// reach for the life of this process -- on GNOME that is the ibus relay, which
+// ibus-daemon keeps running, so an engine added to the input sources could not
+// be switched to until the next login. Existing SocketFactory objects keep
+// their uuid, so replacing the list under them is safe.
+bool
+SocketIMEngineGlobal::refresh_factories ()
+{
+    std::vector<String> uuids;
+
+    // Once more over a fresh connection, as every request here does, in case
+    // the backend was restarted since we last spoke.
+    if (!fetch_factories (uuids) &&
+        (!create_connection () || !fetch_factories (uuids)))
+        return false;
+
+    if (uuids == m_peer_factories)
+        return false;
+
+    m_peer_factories.swap (uuids);
+    return true;
 }
 
 bool
@@ -391,6 +419,7 @@ SocketFactory::SocketFactory (const String &peer_uuid)
 {
     String locales;
     String iconfile;
+    String symbol;
     int cmd;
     bool m_name_ok = false;
     bool m_locale_ok = false;
@@ -461,6 +490,20 @@ SocketFactory::SocketFactory (const String &peer_uuid)
             trans.get_data (iconfile) &&
             trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_OK) {
             m_icon_file = global->load_icon (iconfile);
+        }
+    }
+
+    // Get symbol. An older SocketFrontEnd does not know this command and
+    // replies FAIL, which just leaves the base class' name derived default.
+    global->init_transaction (trans);
+    trans.put_command (SCIM_TRANS_CMD_GET_FACTORY_SYMBOL);
+    trans.put_data (m_peer_uuid);
+    if (global->send_transaction (trans)) {
+        if (global->receive_transaction (trans) &&
+            trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_REPLY &&
+            trans.get_data (symbol) &&
+            trans.get_command (cmd) && cmd == SCIM_TRANS_CMD_OK) {
+            set_symbol (symbol);
         }
     }
 
@@ -938,7 +981,11 @@ SocketInstance::do_transaction (Transaction &trans, bool &ret)
                     KeyEvent key;
                     if (trans.get_data (key)) {
                         SCIM_DEBUG_IMENGINE(3) << "  forward_key_event ()\n";
+                        // Relaying the remote engine's request; the warning
+                        // belongs at that engine, not at this proxy.
+SCIM_DIAG_PUSH_NO_DEPRECATED
                         forward_key_event (key);
+SCIM_DIAG_POP
                     }
                     break;
                 }

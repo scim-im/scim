@@ -37,9 +37,15 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <time.h>
 #include <errno.h>
+#include <signal.h>
+
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include "scim_private.h"
 #include "scim.h"
@@ -144,12 +150,15 @@ utf8_wctomb (unsigned char *dest, ucs4_t wc, int dest_size)
         return RET_ILSEQ;
     if (dest_size < count)
         return RET_TOOSMALL;
-    switch (count) { /* note: code falls through cases! */
-        case 6: dest [5] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x4000000;
-        case 5: dest [4] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x200000;
-        case 4: dest [3] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x10000;
-        case 3: dest [2] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x800;
-        case 2: dest [1] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0xc0;
+    /* Falling through each case is the point: a 6-byte sequence writes all six
+       trailing bytes, a 2-byte one only the last two. Marked so the compiler
+       knows it is deliberate. */
+    switch (count) {
+        case 6: dest [5] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x4000000; [[fallthrough]];
+        case 5: dest [4] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x200000;  [[fallthrough]];
+        case 4: dest [3] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x10000;   [[fallthrough]];
+        case 3: dest [2] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0x800;     [[fallthrough]];
+        case 2: dest [1] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |= 0xc0;      [[fallthrough]];
         case 1: dest [0] = wc;
     }
     return count;
@@ -240,7 +249,7 @@ utf8_mbstowcs (const char *str, int len)
 
         if (len < 0) len = strlen (str);
 
-        while (sn < len && *str != 0 && (un=utf8_mbtowc (&wc, (const unsigned char *)str, len - sn)) > 0) {
+        while (sn < (unsigned int) len && *str != 0 && (un=utf8_mbtowc (&wc, (const unsigned char *)str, len - sn)) > 0) {
             wstr.push_back (wc);
             str += un;
             sn += un;
@@ -274,7 +283,7 @@ utf8_wcstombs (const ucs4_t *wstr, int len)
 
     if (wstr) {
         if (len < 0)
-            for (len = 0; wstr [len]; ++len) NULL;
+            for (len = 0; wstr [len]; ++len) {}
 
         for (int i = 0; i < len; ++i) {
             un = utf8_wctomb ((unsigned char*)utf8, wstr [i], 6);
@@ -594,10 +603,56 @@ scim_get_user_name ()
     return String (uid_str);
 }
 
+// Base directory for per-user configuration, following the XDG Base Directory
+// specification: $XDG_CONFIG_HOME if set, otherwise ~/.config.
+static String
+scim_get_user_config_home ()
+{
+    const char *xdg = getenv ("XDG_CONFIG_HOME");
+
+    if (xdg && *xdg)
+        return String (xdg);
+
+    return scim_get_home_dir () + String ("/.config");
+}
+
 String
 scim_get_user_data_dir ()
 {
-    String dir = scim_get_home_dir () + String ("/.scim");
+    String xdg_dir    = scim_get_user_config_home () + String ("/scim");
+    String legacy_dir = scim_get_home_dir () + String ("/.scim");
+
+    // Prefer the XDG location. If it does not exist yet but a legacy ~/.scim
+    // directory does, keep using the legacy directory in place -- we never
+    // migrate it automatically. Otherwise create and use the XDG location.
+    struct stat st;
+    if (::stat (xdg_dir.c_str (), &st) != 0 &&
+        ::stat (legacy_dir.c_str (), &st) == 0)
+        return legacy_dir;
+
+    scim_make_dir (xdg_dir);
+    return xdg_dir;
+}
+
+static String
+scim_get_user_state_home ()
+{
+    const char *xdg = getenv ("XDG_STATE_HOME");
+
+    if (xdg && *xdg)
+        return String (xdg);
+
+    return scim_get_home_dir () + String ("/.local/state");
+}
+
+String
+scim_get_user_state_dir ()
+{
+    // Volatile state (window positions, etc.) lives under $XDG_STATE_HOME,
+    // separate from the portable configuration under $XDG_CONFIG_HOME. There
+    // is no legacy location and no migration -- a missing state dir just means
+    // defaults are used.
+    String dir = scim_get_user_state_home () + String ("/scim");
     scim_make_dir (dir);
     return dir;
 }
@@ -744,7 +799,7 @@ static __Language __languages [] = {
     { "hr_HR",    NULL, N_("Croatian"), "Hrvatski", NULL },
     { "hu_HU",    NULL, N_("Hungarian"), "Magyar", NULL },
     { "hy_AM",    NULL, N_("Armenian"), "Հայերէն", NULL },
-    { "ia"   ,    NULL, N_("Interlingua"), NULL },
+    { "ia"   ,    NULL, N_("Interlingua"), NULL, NULL },
     { "id_ID",    NULL, N_("Indonesian"), "Bahasa Indonesia", NULL },
     { "is_IS",    NULL, N_("Icelandic"), NULL, NULL },
     { "it_IT",    NULL, N_("Italian"), "Italiano", "@euro" },
@@ -972,9 +1027,12 @@ int  scim_launch (bool          daemon,
     if (!config.length () || !imengines.length () || !frontend.length ())
         return -1;
 
+    // One slot is reserved for the terminating null, which ends the arguments
+    // rather than being one of them; the loops below stop at MAX_ARGS - 1.
+    const int MAX_ARGS = 40;
+
     int   new_argc = 0;
-    char *new_argv [40];
-    char verbose_buf [10];
+    char *new_argv [MAX_ARGS];
 
     new_argv [new_argc ++] = strdup (SCIM_LAUNCHER);
 
@@ -989,13 +1047,14 @@ int  scim_launch (bool          daemon,
     new_argv [new_argc ++] = strdup (frontend.c_str ());
 
     if (argv) {
-        for (int i = 0; argv [i] && new_argc < 40 ; ++i, ++new_argc)
+        for (int i = 0; argv [i] && new_argc < MAX_ARGS - 1; ++i, ++new_argc)
             new_argv [new_argc] = strdup (argv [i]);
     }
 
     new_argv [new_argc] = 0;
 
     pid_t child_pid;
+    pid_t parent_pid = getpid ();
 
     child_pid = fork ();
 
@@ -1004,7 +1063,34 @@ int  scim_launch (bool          daemon,
 
     // In child process, start scim-launcher.
     if (child_pid == 0) {
-        return execv (SCIM_LAUNCHER, new_argv);
+#ifdef __linux__
+        // We wait for this child, and nothing else does. Killed while waiting
+        // -- by ibus-daemon stopping the relay, or by someone stopping a
+        // supervising scim -d -- we used to leave it running on its own, with
+        // no one left to wait for it or to restart it. Have it stopped with
+        // us instead. Not for a daemon, which is meant to outlive us; the
+        // setting would not reach the process it forks anyway.
+        if (!daemon) {
+            prctl (PR_SET_PDEATHSIG, SIGTERM);
+            // We may have died before the line above took effect.
+            if (getppid () != parent_pid)
+                _exit (1);
+        }
+#endif
+        // A forked child keeps the forking thread's signal mask across exec, and
+        // the threads and loops that fork here hold SIGTERM and friends blocked.
+        // Start the child with nothing blocked, or it could not be stopped.
+        // Likewise SIGPIPE, which we ignore: an ignored signal stays ignored
+        // across exec.
+        sigset_t none;
+        sigemptyset (&none);
+        sigprocmask (SIG_SETMASK, &none, 0);
+        signal (SIGPIPE, SIG_DFL);
+        execv (SCIM_LAUNCHER, new_argv);
+        // Never return: the caller may be a supervisor loop, and a child that
+        // came back from here would run it too -- forking again on every
+        // restart, doubling the process count each round.
+        _exit (127);
     }
 
     // In parent process, wait the child exit.
@@ -1029,10 +1115,20 @@ int  scim_launch (bool          daemon,
 
 int scim_launch_panel (bool          daemon,
                        const String &config,
-                       const String &display,
                        char * const  argv [])
 {
     if (!config.length ())
+        return -1;
+
+    // A panel is a GUI process, and without a display it cannot get past
+    // gtk_init (). The caller launches it because a connection failed and then
+    // retries, so launching one that is certain to die turns a missing display
+    // into a stream of processes that each exit immediately. Refuse instead.
+    // The environment is the only say on the display, as it is for the panel
+    // socket, and an empty variable counts as unset there too.
+    const char *x11 = getenv ("DISPLAY");
+    const char *wl  = getenv ("WAYLAND_DISPLAY");
+    if (!(x11 && *x11) && !(wl && *wl))
         return -1;
 
     String panel_program = scim_global_config_read (SCIM_GLOBAL_CONFIG_DEFAULT_PANEL_PROGRAM, String (SCIM_PANEL_PROGRAM));
@@ -1050,13 +1146,13 @@ int scim_launch_panel (bool          daemon,
     if (access (panel_program.c_str (), X_OK) != 0)
             panel_program = String (SCIM_PANEL_PROGRAM);
 
+    // As in scim_launch (): the last slot belongs to the terminating null.
+    const int MAX_ARGS = 80;
+
     int   new_argc = 0;
-    char *new_argv [80];
+    char *new_argv [MAX_ARGS];
 
     new_argv [new_argc ++] = strdup (panel_program.c_str ());
-
-    new_argv [new_argc ++] = strdup ("--display");
-    new_argv [new_argc ++] = strdup (display.c_str ());
 
     new_argv [new_argc ++] = strdup ("-c");
     new_argv [new_argc ++] = strdup (config.c_str ());
@@ -1065,7 +1161,7 @@ int scim_launch_panel (bool          daemon,
         new_argv [new_argc ++] = strdup ("-d");
 
     if (argv) {
-        for (int i = 0; argv [i] && new_argc < 40; ++i, ++new_argc)
+        for (int i = 0; argv [i] && new_argc < MAX_ARGS - 1; ++i, ++new_argc)
             new_argv [new_argc] = strdup (argv [i]);
     }
 
@@ -1078,9 +1174,15 @@ int scim_launch_panel (bool          daemon,
     // Error fork.
     if (child_pid < 0) return -1;
 
-    // In child process, start scim-launcher.
+    // In child process, start the panel.
     if (child_pid == 0) {
-        return execv (panel_program.c_str (), new_argv);
+        // See scim_launch ().
+        sigset_t none;
+        sigemptyset (&none);
+        sigprocmask (SIG_SETMASK, &none, 0);
+        signal (SIGPIPE, SIG_DFL);
+        execv (panel_program.c_str (), new_argv);
+        _exit (127);   // see scim_launch ()
     }
 
     // In parent process, wait the child exit.
@@ -1130,8 +1232,22 @@ scim_usleep (unsigned int usec)
 void scim_daemon ()
 {
 #if HAVE_DAEMON
-    if (daemon (0, 0) == -1)
+    // noclose=1 so stderr survives: under systemd and gnome-session it is wired
+    // to the journal, and discarding it hides supervisor restart loops (a child
+    // that fails to load can respawn forever with nothing logged anywhere).
+    // stdin/stdout are still detached below so we do not hold on to a terminal.
+    if (daemon (0, 1) == -1) {
         std::cerr << "Error to make SCIM into a daemon!\n";
+        return;
+    }
+
+    int fd = open ("/dev/null", O_RDWR);
+    if (fd >= 0) {
+        dup2 (fd, STDIN_FILENO);
+        dup2 (fd, STDOUT_FILENO);
+        if (fd > STDERR_FILENO)
+            close (fd);
+    }
 
     return;
 #else        

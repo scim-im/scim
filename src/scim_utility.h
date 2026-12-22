@@ -26,8 +26,7 @@
  * $Id: scim_utility.h,v 1.36 2005/04/09 15:38:39 suzhe Exp $
  */
 
-#ifndef __SCIM_UTILITY_H
-#define __SCIM_UTILITY_H
+#pragma once
 
 namespace scim {
 /**
@@ -295,9 +294,17 @@ String scim_get_home_dir ();
 String scim_get_user_name ();
 
 /**
- * @brief Get SCIM data dir of current user.
+ * @brief Get SCIM data (configuration) dir of current user ($XDG_CONFIG_HOME).
  */
 String scim_get_user_data_dir ();
+
+/**
+ * @brief Get SCIM state dir of current user ($XDG_STATE_HOME).
+ *
+ * For volatile per-user state (window positions, etc.) kept separate from the
+ * portable configuration. No legacy fallback and no migration.
+ */
+String scim_get_user_state_dir ();
 
 /**
  * @brief Load a file into memory.
@@ -386,7 +393,9 @@ String scim_get_normalized_language (const String &lang);
  * 
  * @param daemon        If true then launch scim in a daemon process,
  *                      otherwise the current process will be stopped until 
- *                      the newly created process exit.
+ *                      the newly created process exit. Such a process does
+ *                      not outlive the caller: on Linux it is sent SIGTERM
+ *                      when the caller dies, however that happens.
  * @param config        The Config module to be used.
  * @param imengines     The IMEngines to be loaded, separated by comma.
  * @param frontend      The FrontEnd module to be used.
@@ -409,8 +418,6 @@ int  scim_launch (bool          daemon,
  *                      otherwise the current process will be stopped until 
  *                      the newly created process exit.
  * @param config        The Config module to be used.
- * @param display       The display name on which the panel runs.
- *                      eg. for X11 : localhost:0.0
  * @param argv          Additional arguments passed to the new process's FrontEnd. Must
  *                      terminated by a NULL pointer.
  *
@@ -419,7 +426,6 @@ int  scim_launch (bool          daemon,
  */
 int scim_launch_panel (bool          daemon,
                        const String &config,
-                       const String &display,
                        char * const  argv [] = 0);
 
 /**
@@ -437,7 +443,6 @@ void scim_daemon ();
 /** @} */
 } // namespace scim
 
-#endif //__SCIM_UTILITY_H
 /*
 vi:ts=4:nowrap:ai:expandtab
 */

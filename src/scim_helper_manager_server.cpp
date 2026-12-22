@@ -38,6 +38,7 @@
 #include <sys/wait.h>
 #include <signal.h>
 #include <unistd.h>
+#include <cstring>
 #include "scim_private.h"
 #include "scim.h"
 #include "scim_stl_map.h"
@@ -57,13 +58,7 @@ struct ClientInfo {
     ClientType type;
 };
 
-#if SCIM_USE_STL_EXT_HASH_MAP
-typedef __gnu_cxx::hash_map <int, ClientInfo, __gnu_cxx::hash <int> >       ClientRepository;
-#elif SCIM_USE_STL_HASH_MAP
-typedef std::hash_map <int, ClientInfo, std::hash <int> >                   ClientRepository;
-#else
-typedef std::map <int, ClientInfo>                                          ClientRepository;
-#endif
+typedef scim_map <int, ClientInfo>                                ClientRepository;
 
 typedef std::vector < std::pair <HelperInfo, String> >                      HelperRepository;
 
@@ -171,8 +166,18 @@ void run_helper (const String &uuid, const String &config, const String &display
 
                 SCIM_DEBUG_MAIN(2) << " Call scim-helper-launcher.\n";
 
+                // Forked from inside SocketServer::run (), which holds SIGTERM and
+                // friends blocked; the mask would survive exec and the helper could
+                // not be stopped.
+                sigset_t none;
+                sigemptyset (&none);
+                sigprocmask (SIG_SETMASK, &none, 0);
+                signal (SIGPIPE, SIG_DFL);
+
                 execv (SCIM_HELPER_LAUNCHER_PROGRAM, argv);
-                exit (-1);
+                // Not exit (): static destructors would close, and so unlink,
+                // the server's own socket.
+                _exit (127);
             }
 
             int status;
@@ -337,11 +342,36 @@ bool initialize_socket_server ()
     return true;
 }
 
-void signalhandler(int sig)
-{
-    SCIM_DEBUG_MAIN (1) << "signalhandler ()\n";
+// Set by the handler, read once the server loop has returned.
+static volatile sig_atomic_t __signal_received = 0;
 
-    __socket_server.shutdown ();
+// Nothing but the flag: SCIM_DEBUG_MAIN is a C++ stream, and
+// SocketServer::shutdown () walks the server's containers and closes its
+// descriptors. Neither may run from a handler on top of whatever it
+// interrupted. The shutdown happens in main () instead, where it is ordinary
+// code, and shutdown () is guarded on "created" so the late call is a no-op if
+// the server had already gone.
+static void signalhandler (int sig)
+{
+    __signal_received = sig;
+}
+
+static void install_signal_handlers ()
+{
+    struct sigaction sa;
+
+    memset (&sa, 0, sizeof (sa));
+    sa.sa_handler = signalhandler;
+    sigemptyset (&sa.sa_mask);
+    // Deliberately no SA_RESTART, which signal (2) implies on glibc: the flag
+    // alone would never be seen, because the only thing that ends
+    // SocketServer::run () from outside is its select () failing with EINTR.
+    sa.sa_flags = 0;
+
+    sigaction (SIGQUIT, &sa, 0);
+    sigaction (SIGTERM, &sa, 0);
+    sigaction (SIGINT,  &sa, 0);
+    sigaction (SIGHUP,  &sa, 0);
 }
 
 int main (int argc, char * argv [])
@@ -407,12 +437,13 @@ int main (int argc, char * argv [])
 
     if (daemon) scim_daemon ();
 
-    signal(SIGQUIT, signalhandler);
-    signal(SIGTERM, signalhandler);
-    signal(SIGINT,  signalhandler);
-    signal(SIGHUP,  signalhandler);
+    install_signal_handlers ();
 
     __socket_server.run ();
+
+    // The teardown the handler used to do, now back in ordinary code.
+    if (__signal_received)
+        __socket_server.shutdown ();
 
     SCIM_DEBUG_MAIN (1) << "exit scim-helper-manager.\n";
 }

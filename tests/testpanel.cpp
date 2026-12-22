@@ -120,12 +120,11 @@ int main (int argc, char *argv[])
 	HelperInfo   info ("e135e0ee-5588-423e-a027-f07d769c12a3", "Test", "", "It's a test helper.", SCIM_HELPER_STAND_ALONE | SCIM_HELPER_NEED_SCREEN_INFO | SCIM_HELPER_NEED_SPOT_LOCATION_INFO);
 	HelperAgent  agent;
 
-	String       display (getenv ("DISPLAY"));
 	int          id;
 
 	fd_set       fds;
 
-	id = agent.open_connection (info, display);
+	id = agent.open_connection (info);
 
 	if (id < 0) {
 		std::cerr << "Unable to open the connection to Panel.\n";

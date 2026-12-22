@@ -18,9 +18,6 @@
  * License along with this program; if not, write to the
  * Free Software Foundation, Inc., 59 Temple Place, Suite 330,
  * Boston, MA  02111-1307  USA
- *
- * $Id: scim_setup_ui.cpp,v 1.52 2005/06/23 05:12:58 suzhe Exp $
- *
  */
 
 #include <cstring>
@@ -38,9 +35,7 @@
 #include "scim_setup_module.h"
 #include "scim_setup_ui.h"
 
-#define LIST_ICON_SIZE 20
-
-#define SCIM_TRADEMARK_ICON_FILE    (SCIM_ICONDIR "/trademark.png")
+#define SCIM_SETUP_GTK3_HELPER   (SCIM_LIBEXECDIR "/scim-setup-gtk3-host")
 
 const gchar * scim_setup_module_categories [] =
 {
@@ -52,21 +47,70 @@ const gchar * scim_setup_module_categories [] =
     NULL
 };
 
-enum
+// One row of the module list. A GtkTreeStore carried these as four columns;
+// a list model carries objects instead, so they become fields. A category row
+// owns the store holding its modules, and a module row leaves it null -- that
+// is also how the tree model tells the two apart when it asks for children.
+struct _ScimSetupRow
 {
-    MODULE_LIST_LABEL = 0,
-    MODULE_LIST_CATEGORY,
-    MODULE_LIST_MODULE,
-    MODULE_LIST_WIDGET,
-    MODULE_LIST_NUM_COLUMNS
+    GObject      parent_instance;
+
+    char        *label;
+    char        *category;    // null on a module row
+    SetupModule *module;      // null on a category row, not owned
+    GtkWidget   *widget;      // the page this row shows, not owned
+    GListStore  *children;    // null on a module row
 };
+
+#define SCIM_TYPE_SETUP_ROW (scim_setup_row_get_type ())
+G_DECLARE_FINAL_TYPE (ScimSetupRow, scim_setup_row, SCIM, SETUP_ROW, GObject)
+G_DEFINE_TYPE (ScimSetupRow, scim_setup_row, G_TYPE_OBJECT)
+
+static void
+scim_setup_row_finalize (GObject *object)
+{
+    ScimSetupRow *row = (ScimSetupRow *) object;
+
+    g_free (row->label);
+    g_free (row->category);
+    g_clear_object (&row->children);
+
+    G_OBJECT_CLASS (scim_setup_row_parent_class)->finalize (object);
+}
+
+static void
+scim_setup_row_class_init (ScimSetupRowClass *klass)
+{
+    G_OBJECT_CLASS (klass)->finalize = scim_setup_row_finalize;
+}
+
+static void
+scim_setup_row_init (ScimSetupRow */* row */)
+{
+}
+
+static ScimSetupRow *
+scim_setup_row_new (const char *label, const char *category,
+                    SetupModule *module, GtkWidget *widget,
+                    gboolean with_children)
+{
+    ScimSetupRow *row = (ScimSetupRow *) g_object_new (SCIM_TYPE_SETUP_ROW, NULL);
+
+    row->label    = g_strdup (label);
+    row->category = category ? g_strdup (category) : 0;
+    row->module   = module;
+    row->widget   = widget;
+    row->children = with_children ? g_list_store_new (SCIM_TYPE_SETUP_ROW) : 0;
+
+    return row;
+}
 
 SetupUI::SetupUI (const ConfigPointer &config, const String &display, const HelperInfo &helper_info)
     : m_main_window (0),
       m_work_area (0),
       m_apply_button (0),
       m_restore_button (0),
-      m_status_bar (0),
+      m_status_label (0),
       m_module_list_view (0),
       m_module_list_selection (0),
       m_module_list_model (0),
@@ -74,46 +118,89 @@ SetupUI::SetupUI (const ConfigPointer &config, const String &display, const Help
       m_current_module (0),
       m_config (config),
       m_query_changed_timeout (0),
-      m_changes_applied (false)
+      m_changes_applied (false),
+      m_loop (0)
 {
-    char **argv = new char * [4];
-    int    argc = 1;
-
-    argv [0] = const_cast<char*>("scim-setup");
-    argv [1] = 0;
-
-    if (display.length ()) {
-        argv [argc ++] = const_cast <char*> ("--display");
-        argv [argc ++] = const_cast <char *> (display.c_str ());
-        argv [argc] = 0;
+    if (display.length ())
         setenv ("DISPLAY", display.c_str (), 1);
-    }
 
-    gtk_init (&argc, &argv);
+    gtk_init ();
+
+    m_loop = g_main_loop_new (NULL, FALSE);
 
     create_main_ui ();
     create_module_list_model ();
 
     m_query_changed_timeout = g_timeout_add (200, query_changed_timeout_cb, this);
 
-    m_helper_agent.open_connection (helper_info, display);
-
-    delete [] argv;
+    m_helper_agent.open_connection (helper_info);
 }
 
 SetupUI::~SetupUI ()
 {
-    g_source_remove (m_query_changed_timeout);
-    gtk_widget_destroy (m_main_window);
+    if (m_query_changed_timeout)
+        g_source_remove (m_query_changed_timeout);
+    if (m_main_window)
+        gtk_window_destroy (GTK_WINDOW (m_main_window));
+    if (m_loop)
+        g_main_loop_unref (m_loop);
     m_helper_agent.close_connection ();
+}
+
+_ScimSetupRow *
+SetupUI::find_category (const char *category)
+{
+    const guint n = g_list_model_get_n_items (G_LIST_MODEL (m_module_list_model));
+
+    for (guint i = 0; i < n; ++ i) {
+        ScimSetupRow *row =
+            (ScimSetupRow *) g_list_model_get_item (G_LIST_MODEL (m_module_list_model), i);
+        const gboolean match = row->category && !strcmp (row->category, category);
+
+        g_object_unref (row);      // the store keeps its own reference
+        if (match)
+            return row;
+    }
+
+    return 0;
+}
+
+_ScimSetupRow *
+SetupUI::create_category (const char *category, const char *label)
+{
+    // label is the untranslated display name; the key is internal.
+    const char *name  = label ? label : category;
+    GtkWidget  *cover = create_setup_cover (name);
+
+    gtk_box_append (GTK_BOX (m_work_area), cover);
+    gtk_widget_set_hexpand (cover, TRUE);
+    gtk_widget_set_vexpand (cover, TRUE);
+
+    ScimSetupRow *row = scim_setup_row_new (_(name), category, 0, cover, TRUE);
+    g_list_store_append (m_module_list_model, row);
+    g_object_unref (row);          // the store owns it now
+
+    return row;
+}
+
+void
+SetupUI::append_module_row (_ScimSetupRow *parent, const char *label,
+                            SetupModule *module, GtkWidget *widget)
+{
+    if (!parent || !parent->children)
+        return;
+
+    ScimSetupRow *row = scim_setup_row_new (label, 0, module, widget, FALSE);
+    g_list_store_append (parent->children, row);
+    g_object_unref (row);
+
+    // No expand-all to call: the tree model is created autoexpanding.
 }
 
 bool
 SetupUI::add_module (SetupModule *module)
 {
     if (!module || !module->valid ()) return false;
-
-    GtkTreeIter iter, parent;
 
     GtkWidget *module_widget   = module->create_ui ();
     String     module_label    = module->get_name ();
@@ -125,67 +212,128 @@ SetupUI::add_module (SetupModule *module)
     if (!m_config.null ())
         module->load_config (m_config);
 
-    gtk_box_pack_start (GTK_BOX (m_work_area), module_widget, TRUE, TRUE, 0);
-    gtk_widget_hide (module_widget);
+    gtk_box_append (GTK_BOX (m_work_area), module_widget);
+    gtk_widget_set_hexpand (module_widget, TRUE);
+    gtk_widget_set_vexpand (module_widget, TRUE);
+    gtk_widget_set_visible (module_widget, FALSE);
 
-    if (gtk_tree_model_get_iter_first (GTK_TREE_MODEL (m_module_list_model), &parent)) {
-        gchar *category;
+    ScimSetupRow *parent = find_category (module_category.c_str ());
+    if (!parent)
+        parent = create_category (module_category.c_str (), module_category.c_str ());
 
-        do {
-            gtk_tree_model_get (GTK_TREE_MODEL (m_module_list_model), &parent,
-                                MODULE_LIST_CATEGORY, &category, -1);
-
-            // Find the right category and append the module.
-            if (category && !strcmp (category, module_category.c_str ())) {
-                gtk_tree_store_append (m_module_list_model, &iter, &parent);
-                gtk_tree_store_set (
-                    m_module_list_model, &iter,
-                    MODULE_LIST_LABEL,    module_label.c_str (),
-                    MODULE_LIST_CATEGORY, NULL,
-                    MODULE_LIST_MODULE,   module,
-                    MODULE_LIST_WIDGET,   module_widget,
-                    -1);
-
-                g_free (category);
-
-                gtk_tree_view_expand_all (GTK_TREE_VIEW (m_module_list_view));
-
-                return true;
-            }
-
-            g_free (category);
-
-        } while (gtk_tree_model_iter_next (GTK_TREE_MODEL (m_module_list_model), &parent));
-    }
-
-    GtkWidget *cover;
-
-    cover = create_setup_cover (module_category.c_str ());
-
-    gtk_box_pack_start (GTK_BOX (m_work_area), cover, TRUE, TRUE, 0);
-
-    // No suitable category available, add one.
-    gtk_tree_store_append (m_module_list_model, &parent, NULL);
-    gtk_tree_store_set (
-        m_module_list_model, &parent,
-        MODULE_LIST_LABEL,    _(module_category.c_str ()),
-        MODULE_LIST_CATEGORY, module_category.c_str (),
-        MODULE_LIST_MODULE,   NULL,
-        MODULE_LIST_WIDGET,   cover,
-        -1);
-
-    gtk_tree_store_append (m_module_list_model, &iter, &parent);
-    gtk_tree_store_set (
-        m_module_list_model, &iter,
-        MODULE_LIST_LABEL,    module_label.c_str (),
-        MODULE_LIST_CATEGORY, NULL,
-        MODULE_LIST_MODULE,   module,
-        MODULE_LIST_WIDGET,   module_widget,
-        -1);
-
-    gtk_tree_view_expand_all (GTK_TREE_VIEW (m_module_list_view));
+    append_module_row (parent, module_label.c_str (), module, module_widget);
 
     return true;
+}
+
+// The notice pages are markup; module names and translations are not.
+static String
+markup_escape (const String &text)
+{
+    gchar *escaped = g_markup_escape_text (text.c_str (), -1);
+    String result (escaped);
+    g_free (escaped);
+    return result;
+}
+
+void
+SetupUI::add_legacy_gtk3_entry (const std::vector<String> &names,
+                                const String &config_name,
+                                const String &display)
+{
+    if (names.empty ())
+        return;
+
+    m_legacy_config_name = config_name;
+    m_legacy_display     = display;
+
+    // Build the launcher page.
+    GtkWidget *page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top (page, 16);
+    gtk_widget_set_margin_bottom (page, 16);
+    gtk_widget_set_margin_start (page, 16);
+    gtk_widget_set_margin_end (page, 16);
+    gtk_widget_set_hexpand (page, TRUE);
+    gtk_widget_set_vexpand (page, TRUE);
+
+    String text;
+    text  = "<span size=\"large\">";
+    text += markup_escape (_("Legacy setup panels (GTK3)"));
+    text += "</span>\n\n";
+    text += markup_escape (_("The following setup modules are built for GTK3 and cannot be "
+                             "shown inside this GTK4 window. Open them in a separate legacy "
+                             "settings window instead:"));
+    text += "\n";
+    for (size_t i = 0; i < names.size (); ++i) {
+        text += "\n    • ";
+        text += markup_escape (names [i]);
+    }
+
+    GtkWidget *label = gtk_label_new (NULL);
+    gtk_label_set_markup (GTK_LABEL (label), text.c_str ());
+    gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_LEFT);
+    gtk_label_set_wrap (GTK_LABEL (label), TRUE);
+    gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+    gtk_box_append (GTK_BOX (page), label);
+
+    GtkWidget *button = gtk_button_new_with_mnemonic (_("_Open legacy settings..."));
+    gtk_widget_set_halign (button, GTK_ALIGN_START);
+    g_signal_connect (button, "clicked",
+                      G_CALLBACK (SetupUI::legacy_launch_clicked_callback), this);
+    gtk_box_append (GTK_BOX (page), button);
+
+    gtk_box_append (GTK_BOX (m_work_area), page);
+    gtk_widget_set_visible (page, FALSE);
+
+    ScimSetupRow *parent = find_category ("__legacy__");
+    if (!parent)
+        parent = create_category ("__legacy__", N_("Legacy"));
+
+    append_module_row (parent, _("Legacy settings (GTK3)"), NULL, page);
+}
+
+void
+SetupUI::add_unsupported_notice (const std::vector<String> &names)
+{
+    if (names.empty ())
+        return;
+
+    GtkWidget *page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top (page, 16);
+    gtk_widget_set_margin_bottom (page, 16);
+    gtk_widget_set_margin_start (page, 16);
+    gtk_widget_set_margin_end (page, 16);
+    gtk_widget_set_hexpand (page, TRUE);
+    gtk_widget_set_vexpand (page, TRUE);
+
+    String text;
+    text  = "<span size=\"large\">";
+    text += markup_escape (_("Unsupported setup panels"));
+    text += "</span>\n\n";
+    text += markup_escape (_("The following setup modules are built for a GUI toolkit that is "
+                             "no longer supported and cannot be shown. Rebuild them against "
+                             "GTK4 (or GTK3 for the legacy window) to use their settings:"));
+    text += "\n";
+    for (size_t i = 0; i < names.size (); ++i) {
+        text += "\n    • ";
+        text += markup_escape (names [i]);
+    }
+
+    GtkWidget *label = gtk_label_new (NULL);
+    gtk_label_set_markup (GTK_LABEL (label), text.c_str ());
+    gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_LEFT);
+    gtk_label_set_wrap (GTK_LABEL (label), TRUE);
+    gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+    gtk_box_append (GTK_BOX (page), label);
+
+    gtk_box_append (GTK_BOX (m_work_area), page);
+    gtk_widget_set_visible (page, FALSE);
+
+    ScimSetupRow *parent = find_category ("__unsupported__");
+    if (!parent)
+        parent = create_category ("__unsupported__", N_("Unsupported"));
+
+    append_module_row (parent, _("Unsupported modules"), NULL, page);
 }
 
 void
@@ -194,9 +342,8 @@ SetupUI::run ()
     SCIM_DEBUG_MAIN(1) << "SetupUI::run ()\n";
 
     if (m_main_window) {
-        gtk_widget_show (m_main_window);
-
-        gtk_main ();
+        gtk_widget_set_visible (m_main_window, TRUE);
+        g_main_loop_run (m_loop);
     }
 
     if (m_changes_applied) {
@@ -211,232 +358,137 @@ SetupUI::run ()
 void
 SetupUI::create_main_ui ()
 {
-    GtkWidget *hpaned1;
-    GtkWidget *scrolledwindow1;
-    GtkWidget *vbox1;
-    GtkWidget *vbox2;
-    GtkWidget *frame1;
-    GtkWidget *hbox1;
-    GtkWidget *ok_button;
-    GtkWidget *exit_button;
-    GtkWidget *vseparator1;
-    GdkPixbuf *icon;
-
-    GtkCellRenderer *module_list_cell;
-    GtkTreeViewColumn *module_list_column;
-
     // Create main window.
-    m_main_window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    m_main_window = gtk_window_new ();
     gtk_window_set_title (GTK_WINDOW (m_main_window), _("SCIM Input Method Setup"));
-    gtk_window_set_position (GTK_WINDOW (m_main_window), GTK_WIN_POS_CENTER);
-    gtk_window_set_modal (GTK_WINDOW (m_main_window), TRUE);
-    gtk_window_set_destroy_with_parent (GTK_WINDOW (m_main_window), TRUE);
+    gtk_window_set_default_size (GTK_WINDOW (m_main_window), 640, 480);
     gtk_window_set_resizable (GTK_WINDOW (m_main_window), TRUE);
 
-    // Set the window icon
-    icon = gdk_pixbuf_new_from_file (SCIM_TRADEMARK_ICON_FILE, NULL);
-    if (icon) {
-        gtk_window_set_icon (GTK_WINDOW (m_main_window), icon);
-        g_object_unref (icon);
-    }
-
-#if GTK_CHECK_VERSION(3, 2, 0)
-    vbox1 = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-#else
-    vbox1 = gtk_vbox_new (FALSE, 0);
-#endif
-    gtk_widget_show (vbox1);
-    gtk_container_add (GTK_CONTAINER (m_main_window), vbox1);
+    GtkWidget *vbox1 = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child (GTK_WINDOW (m_main_window), vbox1);
 
     // Create paned window.
-#if GTK_CHECK_VERSION(3, 2, 0)
-    hpaned1 = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
-#else
-    hpaned1 = gtk_hpaned_new ();
-#endif
-    gtk_widget_show (hpaned1);
-    gtk_box_pack_start (GTK_BOX (vbox1), hpaned1, TRUE, TRUE, 0);
-    gtk_container_set_border_width (GTK_CONTAINER (hpaned1), 4);
+    GtkWidget *hpaned1 = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_margin_top (hpaned1, 4);
+    gtk_widget_set_margin_bottom (hpaned1, 4);
+    gtk_widget_set_margin_start (hpaned1, 4);
+    gtk_widget_set_margin_end (hpaned1, 4);
+    gtk_widget_set_vexpand (hpaned1, TRUE);
+    gtk_box_append (GTK_BOX (vbox1), hpaned1);
 
-    // Create statusbar.
-    m_status_bar = gtk_statusbar_new ();
-#if GTK_CHECK_VERSION(3, 14, 0)
-    // resize_grip is removed in gtk+-3.14.0
-#elif GTK_CHECK_VERSION(3, 0, 0)
-    gtk_window_set_has_resize_grip (GTK_WINDOW(m_main_window), TRUE);
-#else
-    gtk_statusbar_set_has_resize_grip (GTK_STATUSBAR (m_status_bar), TRUE);
-#endif
-    gtk_widget_show (m_status_bar);
-    gtk_box_pack_start (GTK_BOX (vbox1), m_status_bar, FALSE, FALSE, 0);
+    // Create status line.
+    m_status_label = gtk_label_new ("");
+    gtk_label_set_xalign (GTK_LABEL (m_status_label), 0.0);
+    gtk_label_set_ellipsize (GTK_LABEL (m_status_label), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_margin_start (m_status_label, 6);
+    gtk_widget_set_margin_end (m_status_label, 6);
+    gtk_widget_set_margin_bottom (m_status_label, 4);
+    gtk_box_append (GTK_BOX (vbox1), m_status_label);
 
     // Create scrollwindow for module list.
-    scrolledwindow1 = gtk_scrolled_window_new (NULL, NULL);
-    gtk_widget_show (scrolledwindow1);
-    gtk_paned_pack1 (GTK_PANED (hpaned1), scrolledwindow1, FALSE, FALSE);
+    GtkWidget *scrolledwindow1 = gtk_scrolled_window_new ();
     gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolledwindow1),
                                     GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (scrolledwindow1),
-                                         GTK_SHADOW_ETCHED_IN);
+    gtk_paned_set_start_child (GTK_PANED (hpaned1), scrolledwindow1);
+    gtk_paned_set_resize_start_child (GTK_PANED (hpaned1), FALSE);
+    gtk_paned_set_shrink_start_child (GTK_PANED (hpaned1), FALSE);
 
-    // Create module list view.
-    m_module_list_view = gtk_tree_view_new ();
-    gtk_widget_show (m_module_list_view);
-    gtk_container_add (GTK_CONTAINER (scrolledwindow1), m_module_list_view);
-    gtk_tree_view_set_headers_visible (GTK_TREE_VIEW (m_module_list_view), FALSE);
-    gtk_tree_view_set_enable_search (GTK_TREE_VIEW (m_module_list_view), FALSE);
+    // Create module list view. The store of categories is built in
+    // create_splash_view ()'s caller below; wrap it as a two-level tree, always
+    // expanded, which is what gtk_tree_view_expand_all () used to give.
+    m_module_list_model = g_list_store_new (SCIM_TYPE_SETUP_ROW);
 
-    // Get module list selection.
-    m_module_list_selection = gtk_tree_view_get_selection (GTK_TREE_VIEW (m_module_list_view));
-    gtk_tree_selection_set_mode (m_module_list_selection, GTK_SELECTION_BROWSE);
+    GtkTreeListModel *tree = gtk_tree_list_model_new (
+                                G_LIST_MODEL (m_module_list_model),
+                                FALSE,                  // passthrough
+                                TRUE,                   // autoexpand
+                                module_list_child_model,
+                                0, 0);
 
-    // Create module list column.
-    module_list_cell = gtk_cell_renderer_text_new ();
-    module_list_column = gtk_tree_view_column_new_with_attributes (
-                            NULL, module_list_cell, "text", MODULE_LIST_LABEL, NULL);
+    m_module_list_selection = gtk_single_selection_new (G_LIST_MODEL (tree));
 
-    gtk_tree_view_append_column (GTK_TREE_VIEW (m_module_list_view), module_list_column);
+    GtkListItemFactory *factory = gtk_signal_list_item_factory_new ();
+    g_signal_connect (factory, "setup", G_CALLBACK (module_list_setup_item), 0);
+    g_signal_connect (factory, "bind",  G_CALLBACK (module_list_bind_item), 0);
+
+    m_module_list_view = gtk_list_view_new (
+                            GTK_SELECTION_MODEL (m_module_list_selection), factory);
+    gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolledwindow1), m_module_list_view);
 
     // Create vbox for work area and button area.
-#if GTK_CHECK_VERSION(3, 2, 0)
-    vbox2 = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-#else
-    vbox2 = gtk_vbox_new (FALSE, 0);
-#endif
-    gtk_widget_show (vbox2);
-    gtk_paned_pack2 (GTK_PANED (hpaned1), vbox2, TRUE, FALSE);
+    GtkWidget *vbox2 = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    gtk_paned_set_end_child (GTK_PANED (hpaned1), vbox2);
+    gtk_paned_set_resize_end_child (GTK_PANED (hpaned1), TRUE);
+    gtk_paned_set_shrink_end_child (GTK_PANED (hpaned1), FALSE);
 
     // Create frame for work area.
-    frame1 = gtk_frame_new (NULL);
-    gtk_widget_show (frame1);
-    gtk_box_pack_start (GTK_BOX (vbox2), frame1, TRUE, TRUE, 0);
+    GtkWidget *frame1 = gtk_frame_new (NULL);
+    gtk_widget_set_hexpand (frame1, TRUE);
+    gtk_widget_set_vexpand (frame1, TRUE);
+    gtk_box_append (GTK_BOX (vbox2), frame1);
 
-#if GTK_CHECK_VERSION(3, 2, 0)
     m_work_area = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-#else
-    m_work_area = gtk_vbox_new (FALSE, 0);
-#endif
-    gtk_widget_show (m_work_area);
-    gtk_container_add (GTK_CONTAINER (frame1), m_work_area);
+    gtk_frame_set_child (GTK_FRAME (frame1), m_work_area);
 
     // Create hbox for button area.
-#if GTK_CHECK_VERSION(3, 2, 0)
-    hbox1 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-#else
-    hbox1 = gtk_hbox_new (FALSE, 0);
-#endif
-    gtk_widget_show (hbox1);
-    gtk_box_pack_end (GTK_BOX (vbox2), hbox1, FALSE, FALSE, 8);
+    GtkWidget *hbox1 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_halign (hbox1, GTK_ALIGN_END);
+    gtk_widget_set_margin_top (hbox1, 8);
+    gtk_widget_set_margin_bottom (hbox1, 8);
+    gtk_widget_set_margin_start (hbox1, 8);
+    gtk_widget_set_margin_end (hbox1, 8);
+    gtk_box_append (GTK_BOX (vbox2), hbox1);
 
-#if GTK_CHECK_VERSION(3, 14, 0)
-    ok_button = gtk_button_new_from_icon_name ("gtk-ok", GTK_ICON_SIZE_BUTTON);
-#else
-    ok_button = gtk_button_new_from_stock ("gtk-ok");
-#endif
-    gtk_widget_show (ok_button);
-    gtk_box_pack_end (GTK_BOX (hbox1), ok_button, FALSE, FALSE, 4);
-
-#if GTK_CHECK_VERSION(3, 14, 0)
-    exit_button = gtk_button_new_from_icon_name ("gtk-cancel", GTK_ICON_SIZE_BUTTON);
-#else
-    exit_button = gtk_button_new_from_stock ("gtk-cancel");
-#endif
-    gtk_widget_show (exit_button);
-    gtk_box_pack_end (GTK_BOX (hbox1), exit_button, FALSE, FALSE, 4);
-
-#if GTK_CHECK_VERSION(3, 2, 0)
-    vseparator1 = gtk_separator_new (GTK_ORIENTATION_VERTICAL);
-#else
-    vseparator1 = gtk_vseparator_new ();
-#endif
-    gtk_widget_show (vseparator1);
-    gtk_box_pack_end (GTK_BOX (hbox1), vseparator1, FALSE, FALSE, 4);
-
-#if GTK_CHECK_VERSION(3, 14, 0)
-    m_apply_button = gtk_button_new_from_icon_name ("gtk-apply", GTK_ICON_SIZE_BUTTON);
-#else
-    m_apply_button = gtk_button_new_from_stock ("gtk-apply");
-#endif
-    gtk_widget_show (m_apply_button);
-    gtk_box_pack_end (GTK_BOX (hbox1), m_apply_button, FALSE, FALSE, 4);
-#if GTK_CHECK_VERSION(2, 18, 0)
-    gtk_widget_set_can_default (m_apply_button, TRUE);
-#else
-    GTK_WIDGET_SET_FLAGS (m_apply_button, GTK_CAN_DEFAULT);
-#endif
-    gtk_widget_set_sensitive (m_apply_button, FALSE);
-
-#if GTK_CHECK_VERSION(3, 14, 0)
-    m_restore_button = gtk_button_new_from_icon_name ("gtk-revert-to-saved", GTK_ICON_SIZE_BUTTON);
-#else
-    m_restore_button = gtk_button_new_from_stock ("gtk-revert-to-saved");
-#endif
-    gtk_widget_show (m_restore_button);
-    gtk_box_pack_end (GTK_BOX (hbox1), m_restore_button, FALSE, FALSE, 4);
+    m_restore_button = gtk_button_new_with_mnemonic (_("_Revert"));
     gtk_widget_set_sensitive (m_restore_button, FALSE);
+    gtk_box_append (GTK_BOX (hbox1), m_restore_button);
 
-    g_signal_connect ((gpointer) ok_button, "clicked",
-                      G_CALLBACK (SetupUI::ok_button_clicked_callback),
-                      this);
-    g_signal_connect ((gpointer) exit_button, "clicked",
-                      G_CALLBACK (SetupUI::exit_button_clicked_callback),
-                      this);
-    g_signal_connect ((gpointer) m_apply_button, "clicked",
-                      G_CALLBACK (SetupUI::apply_button_clicked_callback),
-                      this);
-    g_signal_connect ((gpointer) m_restore_button, "clicked",
-                      G_CALLBACK (SetupUI::restore_button_clicked_callback),
-                      this);
-    g_signal_connect (G_OBJECT (m_main_window), "delete_event",
-                      G_CALLBACK (main_window_delete_callback),
-                      this);
+    m_apply_button = gtk_button_new_with_mnemonic (_("_Apply"));
+    gtk_widget_set_sensitive (m_apply_button, FALSE);
+    gtk_box_append (GTK_BOX (hbox1), m_apply_button);
 
-    g_signal_connect (G_OBJECT (m_module_list_selection), "changed",
-                      G_CALLBACK (module_list_selection_changed_callback),
-                      this);
+    GtkWidget *vseparator1 = gtk_separator_new (GTK_ORIENTATION_VERTICAL);
+    gtk_box_append (GTK_BOX (hbox1), vseparator1);
 
-    gtk_widget_grab_default (m_apply_button);
+    GtkWidget *exit_button = gtk_button_new_with_mnemonic (_("_Cancel"));
+    gtk_box_append (GTK_BOX (hbox1), exit_button);
+
+    GtkWidget *ok_button = gtk_button_new_with_mnemonic (_("_OK"));
+    gtk_box_append (GTK_BOX (hbox1), ok_button);
+
+    g_signal_connect (ok_button, "clicked",
+                      G_CALLBACK (SetupUI::ok_button_clicked_callback), this);
+    g_signal_connect (exit_button, "clicked",
+                      G_CALLBACK (SetupUI::exit_button_clicked_callback), this);
+    g_signal_connect (m_apply_button, "clicked",
+                      G_CALLBACK (SetupUI::apply_button_clicked_callback), this);
+    g_signal_connect (m_restore_button, "clicked",
+                      G_CALLBACK (SetupUI::restore_button_clicked_callback), this);
+    g_signal_connect (m_main_window, "close-request",
+                      G_CALLBACK (SetupUI::main_window_close_request_callback), this);
+    g_signal_connect (m_module_list_selection, "notify::selected",
+                      G_CALLBACK (SetupUI::module_list_selection_changed_callback), this);
+
+    gtk_window_set_default_widget (GTK_WINDOW (m_main_window), ok_button);
 }
 
 GtkWidget *
 SetupUI::create_splash_view ()
 {
-    GtkRequisition size;
-    GtkWidget *vbox;
-    GtkWidget *hbox;
-    GtkWidget *view;
-    GtkWidget *combo;
-    GtkWidget *label;
-    GtkWidget *separator;
+    GtkWidget *vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
 
-#if GTK_CHECK_VERSION(3, 2, 0)
-    vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-#else
-    vbox = gtk_vbox_new (FALSE, 0);
-#endif
-    gtk_widget_show (vbox);
-
-    view = gtk_label_new (NULL);
-    gtk_widget_show (view);
+    GtkWidget *view = gtk_label_new (NULL);
     gtk_label_set_justify (GTK_LABEL (view), GTK_JUSTIFY_CENTER);
     gtk_label_set_markup (GTK_LABEL (view), _(
                 " <span size=\"20000\">Smart Common Input Method platform</span> \n\n"
                 "<span size=\"16000\" style=\"italic\">GUI Setup Utility</span>\n\n\n\n"
                 "<span size=\"12000\">Copyright 2002-2004, James Su &lt;suzhe@tsinghua.org.cn&gt;</span>"));
-    gtk_box_pack_start (GTK_BOX (vbox), view, TRUE, TRUE, 4);
+    gtk_widget_set_hexpand (view, TRUE);
+    gtk_widget_set_vexpand (view, TRUE);
+    gtk_box_append (GTK_BOX (vbox), view);
 
-#if GTK_CHECK_VERSION(3, 0, 0)
-    gtk_widget_get_preferred_size(vbox, &size, NULL);
-#else
-    gtk_widget_size_request (vbox, &size);
-#endif
-
-    if (size.width  < 320) size.width = 320;
-    if (size.height < 240) size.height = 240;
-
-    gtk_widget_set_size_request (vbox, size.width, size.height);
-
-    gtk_widget_hide (vbox);
+    gtk_widget_set_size_request (vbox, 320, 240);
+    gtk_widget_set_visible (vbox, FALSE);
 
     return vbox;
 }
@@ -444,33 +496,18 @@ SetupUI::create_splash_view ()
 GtkWidget *
 SetupUI::create_setup_cover (const char *category)
 {
-    GtkRequisition size;
-    GtkWidget *cover;
-    char buf [128];
+    char buf [256];
 
-    snprintf (buf, 127,
+    snprintf (buf, sizeof (buf) - 1,
               _("<span size=\"x-large\">The Setup for %s modules.</span>"),
-              _(category));
+              markup_escape (_(category)).c_str ());
 
-    cover = gtk_label_new (NULL);
-
+    GtkWidget *cover = gtk_label_new (NULL);
     gtk_label_set_markup (GTK_LABEL (cover), buf);
     gtk_label_set_justify (GTK_LABEL (cover), GTK_JUSTIFY_CENTER);
 
-    gtk_widget_show (cover);
-
-#if GTK_CHECK_VERSION(3, 0, 0)
-    gtk_widget_get_preferred_size(cover, &size, NULL);
-#else
-    gtk_widget_size_request (cover, &size);
-#endif
-
-    if (size.width  < 320) size.width = 320;
-    if (size.height < 240) size.height = 240;
-
-    gtk_widget_set_size_request (cover, size.width, size.height);
-
-    gtk_widget_hide (cover);
+    gtk_widget_set_size_request (cover, 320, 240);
+    gtk_widget_set_visible (cover, FALSE);
 
     return cover;
 }
@@ -478,86 +515,132 @@ SetupUI::create_setup_cover (const char *category)
 void
 SetupUI::create_module_list_model ()
 {
-    GtkTreeIter iter;
-    GtkWidget  *widget;
+    GtkWidget *widget = create_splash_view ();
+    gtk_box_append (GTK_BOX (m_work_area), widget);
+    gtk_widget_set_hexpand (widget, TRUE);
+    gtk_widget_set_vexpand (widget, TRUE);
 
-    widget = create_splash_view ();
-
-    gtk_box_pack_start (GTK_BOX (m_work_area), widget, TRUE, TRUE, 0);
-
-    m_module_list_model = gtk_tree_store_new (
-                            MODULE_LIST_NUM_COLUMNS,
-                            G_TYPE_STRING,
-                            G_TYPE_STRING,
-                            G_TYPE_POINTER,
-                            GTK_TYPE_WIDGET);
-
-    gtk_tree_store_append (m_module_list_model, &iter, NULL);
-
-    gtk_tree_store_set (m_module_list_model, &iter,
-                        MODULE_LIST_LABEL,    _(scim_setup_module_categories [0]),
-                        MODULE_LIST_CATEGORY, scim_setup_module_categories [0],
-                        MODULE_LIST_MODULE,   NULL,
-                        MODULE_LIST_WIDGET,   widget,
-                        -1);
-
-    gtk_tree_view_set_model (GTK_TREE_VIEW (m_module_list_view),
-                             GTK_TREE_MODEL (m_module_list_model));
+    ScimSetupRow *row = scim_setup_row_new (_(scim_setup_module_categories [0]),
+                                            scim_setup_module_categories [0],
+                                            0, widget, TRUE);
+    g_list_store_append (m_module_list_model, row);
+    g_object_unref (row);
 }
 
-gboolean
-SetupUI::module_list_hide_widget_iter_func  (GtkTreeModel *model,
-                                             GtkTreePath *path,
-                                             GtkTreeIter *iter,
-                                             gpointer data)
+// The three walks below replace gtk_tree_model_foreach (), which visited every
+// row of both levels. Categories live in m_module_list_model and their modules
+// in each category's own store, so visiting both is explicit now.
+template <typename F>
+static void
+scim_setup_rows_foreach (GListStore *categories, F fn)
 {
-    GtkWidget    *widget;
-    gtk_tree_model_get (model, iter, MODULE_LIST_WIDGET, &widget, -1);
+    const guint n = g_list_model_get_n_items (G_LIST_MODEL (categories));
 
-    if (widget)
-        gtk_widget_hide (widget);
+    for (guint i = 0; i < n; ++ i) {
+        ScimSetupRow *cat =
+            (ScimSetupRow *) g_list_model_get_item (G_LIST_MODEL (categories), i);
+        fn (cat);
 
-    g_object_unref (widget);
-
-    return FALSE;
+        if (cat->children) {
+            const guint m = g_list_model_get_n_items (G_LIST_MODEL (cat->children));
+            for (guint j = 0; j < m; ++ j) {
+                ScimSetupRow *row =
+                    (ScimSetupRow *) g_list_model_get_item (G_LIST_MODEL (cat->children), j);
+                fn (row);
+                g_object_unref (row);
+            }
+        }
+        g_object_unref (cat);
+    }
 }
 
 void
-SetupUI::module_list_selection_changed_callback (GtkTreeSelection *selection, gpointer user_data)
+SetupUI::module_list_hide_widget_walk ()
 {
-    GtkTreeModel *model;
-    GtkTreeIter   iter;
-    GtkWidget    *widget;
-    SetupModule  *module;
-    gchar        *label;
-    gchar        *category;
+    scim_setup_rows_foreach (m_module_list_model, [] (ScimSetupRow *row) {
+        if (row->widget)
+            gtk_widget_set_visible (row->widget, FALSE);
+    });
+}
 
-    SetupUI * ui = (SetupUI *) user_data;
+GListModel *
+SetupUI::module_list_child_model (gpointer item, gpointer /* data */)
+{
+    ScimSetupRow *row = (ScimSetupRow *) item;
 
-    if (gtk_tree_selection_get_selected (selection, &model, &iter)) {
-        gtk_tree_model_get (model, &iter,
-                            MODULE_LIST_LABEL,    &label,
-                            MODULE_LIST_CATEGORY, &category,
-                            MODULE_LIST_MODULE,   &module,
-                            MODULE_LIST_WIDGET,   &widget,
-                            -1);
+    // A null return marks the row as a leaf; a category hands back its modules.
+    return row->children ? G_LIST_MODEL (g_object_ref (row->children)) : 0;
+}
+
+void
+SetupUI::module_list_setup_item (GtkSignalListItemFactory */* factory */,
+                                 GtkListItem *item, gpointer /* data */)
+{
+    GtkWidget *expander = gtk_tree_expander_new ();
+    GtkWidget *label    = gtk_label_new (0);
+
+    gtk_widget_set_halign (label, GTK_ALIGN_START);
+    gtk_tree_expander_set_child (GTK_TREE_EXPANDER (expander), label);
+    gtk_list_item_set_child (item, expander);
+}
+
+void
+SetupUI::module_list_bind_item (GtkSignalListItemFactory */* factory */,
+                                GtkListItem *item, gpointer /* data */)
+{
+    GtkTreeExpander *expander = GTK_TREE_EXPANDER (gtk_list_item_get_child (item));
+    GtkTreeListRow  *tree_row = GTK_TREE_LIST_ROW (gtk_list_item_get_item (item));
+
+    if (!expander || !tree_row)
+        return;
+
+    gtk_tree_expander_set_list_row (expander, tree_row);
+
+    ScimSetupRow *row = (ScimSetupRow *) gtk_tree_list_row_get_item (tree_row);
+    if (row) {
+        gtk_label_set_text (GTK_LABEL (gtk_tree_expander_get_child (expander)),
+                            row->label ? row->label : "");
+        g_object_unref (row);
+    }
+}
+
+void
+SetupUI::module_list_selection_changed_callback (GObject *object,
+                                                 GParamSpec */* pspec */,
+                                                 gpointer user_data)
+{
+    GtkSingleSelection *selection = GTK_SINGLE_SELECTION (object);
+    SetupUI *ui = (SetupUI *) user_data;
+
+    GtkTreeListRow *tree_row =
+        (GtkTreeListRow *) gtk_single_selection_get_selected_item (selection);
+
+    if (tree_row) {
+        ScimSetupRow *row = (ScimSetupRow *) gtk_tree_list_row_get_item (tree_row);
+        if (!row)
+            return;
+
+        // Borrowed from the row, which the store keeps alive.
+        GtkWidget   *widget   = row->widget;
+        SetupModule *module   = row->module;
+        g_object_unref (row);
 
         if (widget != ui->m_current_widget) {
-            //Hide all other widgets
-            gtk_tree_model_foreach (model, module_list_hide_widget_iter_func, NULL);
-            gtk_widget_show (widget);
+            // Hide all other widgets.
+            ui->module_list_hide_widget_walk ();
+            gtk_widget_set_visible (widget, TRUE);
             ui->m_current_widget = widget;
         }
 
         if (module != ui->m_current_module || !module) {
-            gtk_statusbar_pop (GTK_STATUSBAR (ui->m_status_bar), 1);
+            gtk_label_set_text (GTK_LABEL (ui->m_status_label), "");
             gtk_widget_set_sensitive (ui->m_apply_button, FALSE);
             gtk_widget_set_sensitive (ui->m_restore_button, FALSE);
 
             if (module) {
                 String desc = module->get_description ();
                 if (desc.length ())
-                    gtk_statusbar_push (GTK_STATUSBAR (ui->m_status_bar), 1, desc.c_str ());
+                    gtk_label_set_text (GTK_LABEL (ui->m_status_label), desc.c_str ());
 
                 if (module->query_changed () && !ui->m_config.null ()) {
                     gtk_widget_set_sensitive (ui->m_apply_button, TRUE);
@@ -567,15 +650,11 @@ SetupUI::module_list_selection_changed_callback (GtkTreeSelection *selection, gp
 
             ui->m_current_module = module;
         }
-
-        g_free (label);
-        if (category) g_free (category);
-        g_object_unref (widget);
     }
 }
 
 void
-SetupUI::restore_button_clicked_callback (GtkButton *button, gpointer user_data)
+SetupUI::restore_button_clicked_callback (GtkButton */* button */, gpointer user_data)
 {
     SetupUI *ui = (SetupUI*) user_data;
 
@@ -590,7 +669,7 @@ SetupUI::restore_button_clicked_callback (GtkButton *button, gpointer user_data)
 }
 
 void
-SetupUI::apply_button_clicked_callback (GtkButton *button, gpointer user_data)
+SetupUI::apply_button_clicked_callback (GtkButton */* button */, gpointer user_data)
 {
     SetupUI *ui = (SetupUI*) user_data;
 
@@ -600,91 +679,95 @@ SetupUI::apply_button_clicked_callback (GtkButton *button, gpointer user_data)
         ui->m_current_module->save_config (ui->m_config);
 
         ui->m_config->flush ();
+        scim_global_config_flush ();
 
         ui->m_changes_applied = true;
+
+        // Tell the session now, not only when this window closes. A config
+        // reload is pull-only -- every process has to call reload () on its own
+        // config object, and nothing pushes it -- so until this was sent, the
+        // running frontends went on using the values they started with and Apply
+        // looked as though it had done nothing at all.
+        ui->m_helper_agent.reload_config ();
 
         gtk_widget_set_sensitive (ui->m_apply_button, FALSE);
         gtk_widget_set_sensitive (ui->m_restore_button, FALSE);
     }
 }
 
-gboolean
-SetupUI::module_list_save_config_iter_func  (GtkTreeModel *model,
-                                             GtkTreePath *path,
-                                             GtkTreeIter *iter,
-                                             gpointer data)
+void
+SetupUI::module_list_save_config_walk ()
 {
-    SetupModule *module;
-
-    SetupUI *ui = (SetupUI *) data;
-
-    gtk_tree_model_get (model, iter, MODULE_LIST_MODULE, &module, -1);
-
-    if (module && module->query_changed () && ui && !ui->m_config.null ()) {
-        module->save_config (ui->m_config);
-        ui->m_changes_applied = true;
-    }
-
-    return FALSE;
+    scim_setup_rows_foreach (m_module_list_model, [this] (ScimSetupRow *row) {
+        if (row->module && row->module->query_changed () && !m_config.null ()) {
+            row->module->save_config (m_config);
+            m_changes_applied = true;
+        }
+    });
 }
-
-gboolean
-SetupUI::module_list_load_config_iter_func  (GtkTreeModel *model,
-                                             GtkTreePath *path,
-                                             GtkTreeIter *iter,
-                                             gpointer data)
-{
-    SetupModule *module;
-
-    SetupUI *ui = (SetupUI *) data;
-
-    gtk_tree_model_get (model, iter, MODULE_LIST_MODULE, &module, -1);
-
-    if (module && ui && !ui->m_config.null ())
-        module->load_config (ui->m_config);
-
-    return FALSE;
-}
-
 
 void
-SetupUI::ok_button_clicked_callback (GtkButton *button, gpointer user_data)
+SetupUI::ok_button_clicked_callback (GtkButton */* button */, gpointer user_data)
 {
     SetupUI *ui = (SetupUI *) user_data;
 
     if (!ui->m_config.null ()) {
-        gtk_tree_model_foreach (GTK_TREE_MODEL (ui->m_module_list_model),
-                                module_list_save_config_iter_func,
-                                user_data);
-
+        ui->module_list_save_config_walk ();
         ui->m_config->flush ();
-        if (ui->m_changes_applied)
-            ui->show_restart_hint ();
+
+        // OK saves every page, so it changes the configuration just as much as
+        // Apply does. Without this, run () skipped the reload it sends on the way
+        // out and closing with OK quietly failed to take effect.
+        ui->m_changes_applied = true;
     }
 
-    gtk_main_quit ();
+    ui->request_quit ();
 }
 
 void
-SetupUI::exit_button_clicked_callback (GtkButton *button, gpointer user_data)
+SetupUI::exit_button_clicked_callback (GtkButton */* button */, gpointer user_data)
+{
+    SetupUI *ui = (SetupUI*) user_data;
+    ui->request_quit ();
+}
+
+void
+SetupUI::legacy_launch_clicked_callback (GtkButton */* button */, gpointer user_data)
 {
     SetupUI *ui = (SetupUI*) user_data;
 
-    if (ui->m_changes_applied)
-        ui->show_restart_hint ();
-    gtk_main_quit ();
+    const char *argv [6];
+    int argc = 0;
+
+    argv [argc++] = SCIM_SETUP_GTK3_HELPER;
+    if (ui->m_legacy_config_name.length ()) {
+        argv [argc++] = "--config";
+        argv [argc++] = ui->m_legacy_config_name.c_str ();
+    }
+    if (ui->m_legacy_display.length ()) {
+        argv [argc++] = "--display";
+        argv [argc++] = ui->m_legacy_display.c_str ();
+    }
+    argv [argc] = NULL;
+
+    GError *error = 0;
+    if (!g_spawn_async (NULL, (gchar **) argv, NULL,
+                        G_SPAWN_DEFAULT, NULL, NULL, NULL, &error)) {
+        GtkAlertDialog *dialog = gtk_alert_dialog_new (
+            _("Failed to launch the legacy settings helper: %s"),
+            error ? error->message : _("unknown error"));
+        gtk_alert_dialog_show (dialog, GTK_WINDOW (ui->m_main_window));
+        g_object_unref (dialog);
+        if (error) g_error_free (error);
+    }
 }
 
 gboolean
-SetupUI::main_window_delete_callback (GtkWidget *widget, GdkEvent *event, gpointer user_data)
+SetupUI::main_window_close_request_callback (GtkWindow */* window */, gpointer user_data)
 {
     SetupUI *ui = (SetupUI*) user_data;
-
-    if (ui->m_changes_applied)
-        ui->show_restart_hint ();
-
-    gtk_main_quit ();
-
+    ui->request_quit ();
+    // We tear the window down ourselves in the destructor.
     return TRUE;
 }
 
@@ -702,40 +785,50 @@ SetupUI::query_changed_timeout_cb (gpointer data)
         ui->m_current_module && ui->m_current_module->query_changed ())
         modified = true;
 
-#if GTK_CHECK_VERSION(2, 18, 0)
     if (gtk_widget_get_sensitive (ui->m_apply_button) != modified)
-#else
-    if (GTK_WIDGET_SENSITIVE (ui->m_apply_button) != modified)
-#endif
         gtk_widget_set_sensitive (ui->m_apply_button, modified);
 
-#if GTK_CHECK_VERSION(2, 18, 0)
     if (gtk_widget_get_sensitive (ui->m_restore_button) != modified)
-#else
-    if (GTK_WIDGET_SENSITIVE (ui->m_restore_button) != modified)
-#endif
         gtk_widget_set_sensitive (ui->m_restore_button, modified);
-
 
     return TRUE;
 }
 
+// Kept for the day a setting turns up that genuinely cannot be applied live.
+// Everything the setup pages write today -- engine enable/disable, filters,
+// hotkeys, frontend and panel options -- is picked up by the running daemon,
+// frontends and panel through the config reload, so nothing gates this and it
+// has no caller. To bring it back: uncomment these and their declarations,
+// snapshot the non-reloadable key around the save paths, and call
+// show_restart_hint_then_quit () from request_quit () when it changed.
+//
+// void
+// SetupUI::show_restart_hint_then_quit ()
+// {
+//     GtkAlertDialog *dialog = gtk_alert_dialog_new ("%s",
+//                             _("Not all configuration can be reloaded on the fly. "
+//                               "Don't forget to restart SCIM in order to let all of "
+//                               "the new configuration take effect."));
+//
+//     gtk_alert_dialog_choose (dialog, GTK_WINDOW (m_main_window), NULL,
+//                              SetupUI::restart_hint_response_cb, this);
+//     g_object_unref (dialog);
+// }
+//
+// void
+// SetupUI::restart_hint_response_cb (GObject *source, GAsyncResult *res, gpointer user_data)
+// {
+//     SetupUI *ui = (SetupUI *) user_data;
+//
+//     gtk_alert_dialog_choose_finish (GTK_ALERT_DIALOG (source), res, NULL);
+//
+//     g_main_loop_quit (ui->m_loop);
+// }
+
 void
-SetupUI::show_restart_hint () const
+SetupUI::request_quit ()
 {
-    GtkWidget *dialog;
-
-    dialog = gtk_message_dialog_new (GTK_WINDOW (m_main_window),
-                            GTK_DIALOG_MODAL,
-                            GTK_MESSAGE_INFO,
-                            GTK_BUTTONS_OK,
-                            _("Not all configuration can be reloaded on the fly. "
-                              "Don't forget to restart SCIM in order to let all of "
-                              "the new configuration take effect."));
-
-    gtk_dialog_run (GTK_DIALOG (dialog));
-
-    gtk_widget_destroy (dialog);
+    g_main_loop_quit (m_loop);
 }
 
 /*

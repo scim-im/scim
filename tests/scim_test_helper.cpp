@@ -93,13 +93,22 @@ static GtkWidget *main_window;
 static GtkWidget *keystring;
 static GtkWidget *surrounding;
 
+// GTK4 has no gtk_main ()/gtk_main_quit (); the helper drives its own loop.
+static GMainLoop *main_loop;
+
 static int        cur_ic = -1;
 static String     cur_uuid;
+
+static void quit_main_loop (void)
+{
+    if (main_loop)
+        g_main_loop_quit (main_loop);
+}
 
 static void slot_exit (const HelperAgent *, int ic, const String &uuid)
 {
 	std::cout << "slot_exit (" << ic << ", " << uuid << ")\n";
-	gtk_main_quit ();
+	quit_main_loop ();
 }
 
 static void slot_attach_input_context (const HelperAgent *agent, int ic, const String &uuid)
@@ -123,18 +132,19 @@ static void slot_update_screen (const HelperAgent *, int ic, const String &uuid,
 {
 	std::cout << "slot_update_screen (" << ic << ", " << uuid << ", " << screen << ")\n";
 
-    if (gdk_display_get_n_screens (gdk_display_get_default ()) > screen) {
-        GdkScreen *scr = gdk_display_get_screen (gdk_display_get_default (), screen);
-        if (scr)
-            gtk_window_set_screen (GTK_WINDOW (main_window), scr);
-    }
+    // GTK4 removed GdkScreen along with gtk_window_set_screen (), and a window
+    // can no longer be moved between X screens, so the event can only be
+    // reported here -- which is what this helper exists to do.
 }
 
 static void slot_update_spot_location (const HelperAgent *, int ic, const String &uuid, int x, int y)
 {
 	std::cout << "slot_update_spot_location (" << ic << ", " << uuid << ", " << x << ", " << y << ")\n";
 
-    gtk_window_move (GTK_WINDOW (main_window), x + 16, y + 16);
+    // GTK4 removed gtk_window_move (): a client cannot place its own toplevel.
+    // scim-panel-gtk works around that with XMoveWindow on X11 and layer-shell
+    // on Wayland; a protocol test does not need either, so the spot is only
+    // reported.
 }
 
 static void slot_process_imengine_event (const HelperAgent *, int ic, const String &uuid, const Transaction &trans)
@@ -160,14 +170,14 @@ static void slot_process_imengine_event (const HelperAgent *, int ic, const Stri
                     {
                         cur_ic = ic;
                         cur_uuid = uuid;
-                        gtk_widget_show (main_window);
+                        gtk_widget_set_visible (main_window, TRUE);
                         break;
                     }
                     case SCIM_TRANS_CMD_FOCUS_OUT:
                     {
                         cur_ic = -1;
                         cur_uuid = String ("");
-                        gtk_widget_hide (main_window);
+                        gtk_widget_set_visible (main_window, FALSE);
                         break;
                     }
                     case SCIM_TRANS_CMD_GET_SURROUNDING_TEXT:
@@ -205,49 +215,39 @@ agent_input_handler (GIOChannel *source, GIOCondition condition, gpointer user_d
             agent->filter_event ();
     } else if (condition == G_IO_ERR || condition == G_IO_HUP) {
         std::cerr << "agent_input_handler G_IO_ERR|G_IO_HUP\n";
-        gtk_main_quit ();
+        quit_main_loop ();
     }
     return TRUE;
 }
 
 static void run (const String &display)
 {
-    char **argv = new char * [4];
-    int    argc = 1;
-    argv [0] = const_cast<char*>("test-helper");
-    argv [1] = 0;
-
 	HelperAgent  agent;
     GtkWidget *vbox;
     GtkWidget *button;
 
     setenv ("DISPLAY", display.c_str (), 1);
 
-    gtk_init (&argc, &argv);
+    gtk_init ();
 
-    main_window = gtk_window_new (GTK_WINDOW_POPUP);
-#if GTK_CHECK_VERSION(3, 0, 0)
+    // GTK4 dropped GTK_WINDOW_POPUP; an undecorated toplevel is the nearest
+    // equivalent left to a client.
+    main_window = gtk_window_new ();
+    gtk_window_set_decorated (GTK_WINDOW (main_window), FALSE);
     gtk_window_set_resizable (GTK_WINDOW (main_window), FALSE);
-#else
-    gtk_window_set_policy (GTK_WINDOW (main_window), FALSE, FALSE, TRUE);
-#endif
-    gtk_widget_hide (main_window);
+    gtk_widget_set_visible (main_window, FALSE);
 
-    vbox = gtk_vbox_new (FALSE, 0);
-    gtk_container_add(GTK_CONTAINER(main_window), vbox);
-    gtk_widget_show (vbox);
+    vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child (GTK_WINDOW (main_window), vbox);
 
     keystring = gtk_label_new (0);
-    gtk_box_pack_start (GTK_BOX (vbox), keystring, FALSE, FALSE, 0);
-    gtk_widget_show (keystring);
+    gtk_box_append (GTK_BOX (vbox), keystring);
 
     surrounding = gtk_label_new (0);
-    gtk_box_pack_start (GTK_BOX (vbox), surrounding, FALSE, FALSE, 0);
-    gtk_widget_show (surrounding);
+    gtk_box_append (GTK_BOX (vbox), surrounding);
 
     button = gtk_button_new_with_label ("Delete Surrounding");
-    gtk_box_pack_start (GTK_BOX (vbox), button, FALSE, FALSE, 0);
-    gtk_widget_show (button);
+    gtk_box_append (GTK_BOX (vbox), button);
 
     g_signal_connect (G_OBJECT(button), "clicked",
                       G_CALLBACK (delete_button_clicked_callback),
@@ -260,7 +260,7 @@ static void run (const String &display)
 	agent.signal_connect_update_spot_location (slot (slot_update_spot_location));
 	agent.signal_connect_process_imengine_event (slot (slot_process_imengine_event));
 
-    int fd = agent.open_connection (__helper_info, display);
+    int fd = agent.open_connection (__helper_info);
     GIOChannel *ch = g_io_channel_unix_new (fd);
 
     if (fd < 0 || !ch) {
@@ -272,7 +272,10 @@ static void run (const String &display)
     g_io_add_watch (ch, G_IO_ERR, agent_input_handler, (gpointer) &agent);
     g_io_add_watch (ch, G_IO_HUP, agent_input_handler, (gpointer) &agent);
 
-    gtk_main ();
+    main_loop = g_main_loop_new (NULL, FALSE);
+    g_main_loop_run (main_loop);
+    g_main_loop_unref (main_loop);
+    main_loop = 0;
 }
 
 /*
