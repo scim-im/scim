@@ -1,6 +1,6 @@
 # Process this file with autoconf to produce a configure script
 AC_PREREQ([2.71])
-AC_INIT([scim],[1.4.18],[https://github.com/scim-im/scim])
+AC_INIT([scim],[1.5.0],[https://github.com/scim-im/scim])
 AC_CONFIG_SRCDIR([src/scim.h])
 AC_CONFIG_MACRO_DIRS([m4])
 
@@ -10,8 +10,8 @@ AC_CONFIG_MACRO_DIRS([m4])
 ###########################################################
 
 SCIM_MAJOR_VERSION=1
-SCIM_MINOR_VERSION=4
-SCIM_MICRO_VERSION=18
+SCIM_MINOR_VERSION=5
+SCIM_MICRO_VERSION=0
 
 SCIM_VERSION=$SCIM_MAJOR_VERSION.$SCIM_MINOR_VERSION.$SCIM_MICRO_VERSION
 
@@ -21,15 +21,15 @@ AC_SUBST(SCIM_MICRO_VERSION)
 AC_SUBST(SCIM_VERSION)
 
 # increment if the interface has additions, changes, removals.
-SCIM_CURRENT=10
+SCIM_CURRENT=11
 
 # increment any time the source changes; set to 0 if you increment CURRENT
-SCIM_REVISION=6
+SCIM_REVISION=0
 
 # increment if any interfaces have been added; set to 0
 # if any interfaces have been removed. removal has 
 # precedence over adding, so set to 0 if both happened.
-SCIM_AGE=2
+SCIM_AGE=0
 
 AC_SUBST(SCIM_CURRENT)
 AC_SUBST(SCIM_REVISION)
@@ -44,7 +44,7 @@ AC_SUBST(SCIM_EPOCH)
 # Define a string for the earliest version that this release has
 # binary compatibility with. This is used for module locations.
 #
-SCIM_BINARY_VERSION=1.4.0
+SCIM_BINARY_VERSION=1.5.0
 AC_SUBST(SCIM_BINARY_VERSION)
 
 AC_DEFINE_UNQUOTED(SCIM_BINARY_VERSION, "$SCIM_BINARY_VERSION", [The binary version of SCIM library.])

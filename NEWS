@@ -1,3 +1,17 @@
+2026-12-22 Tz-Huan Huang <tzhuan@gmail.com> 1.5.0
+* libscim: C++17, dlopen(3) modules, XDG base directories, per-session
+  panel socket; ABI break (libscim-1.0.so.11, modules under 1.5.0/)
+* scim launcher: several frontends in one process, a supervised shared
+  backend, and the IBus relay on GNOME
+* new Wayland input-method frontend (protocols v1 and v2) and IBus
+  frontend with GNOME input-source sync
+* candidate window drawn in-process on X11 and Wayland, or handed to a
+  KDE kimpanel widget
+* native GTK 2/3/4 and Qt 5/6 IM modules replace scim-bridge
+* panel and setup ported to GTK4; StatusNotifierItem tray
+* hanconv filter replaces sctc (Simplified, Traditional and Japanese)
+* engines must now be built with C++17
+
 2017-07-31 marguerite <marguerite@opensuse.org> 1.4.18 bugfix
 * define G_GNUC_BEGIN/END_IGNORE_DEPRECATIONS in scim-private.h
 * fixed a no return in non void function error
