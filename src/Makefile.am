@@ -35,6 +35,7 @@ AM_CPPFLAGS	= -I$(top_builddir) \
 
 noinst_HEADERS		= \
 			  scim_private.h \
+			  scim_atomic_file.h \
 			  scim_compose_key_data.h \
 			  scim_keyboard_layout_data.h \
 			  scim_keyevent_data.h \

@@ -36,9 +36,11 @@
 #include <sys/types.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <sstream>
 #include "scim_private.h"
 #include "scim.h"
 #include "scim_simple_config.h"
+#include "scim_atomic_file.h"
 
 #ifndef SCIM_SYSCONFDIR
   #define SCIM_SYSCONFDIR "/etc"
@@ -419,18 +421,16 @@ SimpleConfig::flush()
         snprintf (buf, 128, "%lu:%lu", m_update_timestamp.tv_sec, m_update_timestamp.tv_usec);
         m_config [String (SCIM_CONFIG_UPDATE_TIMESTAMP)] = String (buf);
 
-        std::ofstream os (userconf.c_str ());
-        if (os)
-            save_config (os, false);
-        else
+        std::ostringstream os;
+        save_config (os, false);
+        if (!scim_write_file_atomically (userconf, os.str ()))
             ok = false;
     }
 
     if (state_changed) {
-        std::ofstream os (userstate.c_str ());
-        if (os)
-            save_config (os, true);
-        else
+        std::ostringstream os;
+        save_config (os, true);
+        if (!scim_write_file_atomically (userstate, os.str ()))
             ok = false;
     }
 

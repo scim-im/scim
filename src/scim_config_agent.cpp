@@ -418,12 +418,14 @@ int main (int argc, char *argv [])
         if (global)
             ok = scim_global_config_flush ();
 
+        if (ok && !global)
+            ok = config->flush ();
+
         if (!ok) {
             cerr << "Failed to set key value.\n";
             return -1;
         } else {
             cout << "Set data success.\n";
-            if (!global) config->flush ();
         }
     }
 
@@ -435,12 +437,11 @@ int main (int argc, char *argv [])
             scim_global_config_reset (key); 
             ok = scim_global_config_flush ();
         } else {
-            ok = config->erase (key);
+            ok = config->erase (key) && config->flush ();
         }
 
         if (ok) {
             cout << "Delete key success.\n";
-            if (!global) config->flush ();
         } else {
             cerr << "Failed to delete the key.\n";
             return -1;

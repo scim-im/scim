@@ -32,10 +32,12 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <sstream>
 
 #include "scim_private.h"
 #include "scim.h"
 #include "scim_stl_map.h"
+#include "scim_atomic_file.h"
 
 namespace scim {
 
@@ -411,18 +413,17 @@ scim_global_config_flush ()
              __config_repository.usr.erase (it->first);
     }
 
-    std::ofstream usr_os (usr_conf_file.c_str ());
-
-    if (usr_os) {
-        for (KeyValueRepository::iterator it = __config_repository.usr.begin ();
-             it != __config_repository.usr.end (); ++it) {
-            usr_os << it->first << " = " << it->second << "\n";
-        }
-        __config_repository.updated.clear ();
-        return true;
+    std::ostringstream usr_os;
+    for (KeyValueRepository::iterator it = __config_repository.usr.begin ();
+         it != __config_repository.usr.end (); ++it) {
+        usr_os << it->first << " = " << it->second << "\n";
     }
 
-    return false;
+    if (!scim_write_file_atomically (usr_conf_file, usr_os.str ()))
+        return false;
+
+    __config_repository.updated.clear ();
+    return true;
 }
 
 void
