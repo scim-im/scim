@@ -3,14 +3,16 @@
 ## libscim-candidates: the candidate UI, split into a surface-agnostic core plus
 ## per-surface backends, and one delegated backend that draws nothing at all:
 ##
-##   libscim-candidates           core draw/model/theme (cairo+pango) -- INSTALLED
-##   libscim-candidates-x11       X11 cairo-xlib override-redirect     -- INSTALLED
-##   libscim-candidates-kimpanel  KDE kimpanel over D-Bus              -- INSTALLED
+##   libscim-candidates           core draw/model/theme (cairo+pango) -- private
+##   libscim-candidates-x11       X11 cairo-xlib override-redirect     -- private
+##   libscim-candidates-kimpanel  KDE kimpanel over D-Bus              -- private
 ##   libscim-candidates-wayland   input-popup-surface-v2 backend       -- noinst
 ##
-## The core, X11 and kimpanel backends are installed shared libraries so the
-## GTK/Qt IM modules can link them: an IM module is its own frontend and picks a
-## candidate UI in-process. The Wayland backend stays a convenience library
+## The core, X11 and kimpanel backends are shared libraries so the GTK/Qt IM
+## modules can link them: an IM module is its own frontend and picks a
+## candidate UI in-process. They are private to SCIM, so they go unversioned
+## into $(SCIM_LIBEXECDIR) rather than $(libdir), and libtool records that
+## directory in the RUNPATH of everything linking them. The Wayland backend stays a convenience library
 ## pulled into wayland.so, because it must share the single copy of the vendored
 ## protocol glue (the wl_interface globals) with it; it is also daemon-only, so
 ## it never needs to be installed.
@@ -37,11 +39,12 @@ noinst_HEADERS		= scim_candidates.h \
 			  scim_candidates_x11.h \
 			  scim_kimpanel_agent.h
 
-lib_LTLIBRARIES		= $(CANDIDATES_CORE_LIB) \
+scimlibexecdir		= @SCIM_LIBEXECDIR@
+scimlibexec_LTLIBRARIES	= $(CANDIDATES_CORE_LIB) \
 			  $(CANDIDATES_X11_LIB) \
 			  $(CANDIDATES_KIMPANEL_LIB)
 
-# --- core renderer (installed): surface-agnostic draw/model/theme ---
+# --- core renderer (private): surface-agnostic draw/model/theme ---
 #
 # Drawn into by the backends below, so it is built only when one of them is:
 # on its own it renders to nobody.
@@ -51,21 +54,21 @@ endif
 
 libscim_candidates@SCIM_EPOCH@_la_SOURCES = scim_candidates.cpp
 libscim_candidates@SCIM_EPOCH@_la_LDFLAGS = \
-			  -version-info $(SCIM_CURRENT):$(SCIM_REVISION):$(SCIM_AGE) \
+			  -avoid-version \
 			  -export-dynamic \
 			  @LIBTOOL_EXPORT_OPTIONS@ \
 			  @LTLIBINTL@ \
 			  @CAIRO_LIBS@
 libscim_candidates@SCIM_EPOCH@_la_LIBADD  = $(top_builddir)/src/libscim@SCIM_EPOCH@.la
 
-# --- X11 surface backend (installed): core + cairo-xlib + X ---
+# --- X11 surface backend (private): core + cairo-xlib + X ---
 if SCIM_BUILD_CANDIDATES
 CANDIDATES_X11_LIB	= libscim-candidates-x11@SCIM_EPOCH@.la
 endif
 libscim_candidates_x11@SCIM_EPOCH@_la_SOURCES  = scim_candidates_x11.cpp
 libscim_candidates_x11@SCIM_EPOCH@_la_CPPFLAGS = $(AM_CPPFLAGS) @CAIRO_XLIB_CFLAGS@ @X_CFLAGS@ @XRANDR_CFLAGS@
 libscim_candidates_x11@SCIM_EPOCH@_la_LDFLAGS  = \
-			  -version-info $(SCIM_CURRENT):$(SCIM_REVISION):$(SCIM_AGE) \
+			  -avoid-version \
 			  -export-dynamic \
 			  @LIBTOOL_EXPORT_OPTIONS@ \
 			  @LTLIBINTL@ \
@@ -74,7 +77,7 @@ libscim_candidates_x11@SCIM_EPOCH@_la_LIBADD   = \
 			  libscim-candidates@SCIM_EPOCH@.la \
 			  $(top_builddir)/src/libscim@SCIM_EPOCH@.la
 
-# --- kimpanel delegated backend (installed): libdbus only, no surface ---
+# --- kimpanel delegated backend (private): libdbus only, no surface ---
 #
 # Loop-agnostic on purpose: connection_number () plus process_events () suit the
 # frontends' select () loop and a toolkit main loop (g_unix_fd_add,
@@ -85,7 +88,7 @@ endif
 libscim_candidates_kimpanel@SCIM_EPOCH@_la_SOURCES  = scim_kimpanel_agent.cpp
 libscim_candidates_kimpanel@SCIM_EPOCH@_la_CPPFLAGS = $(AM_CPPFLAGS) @DBUS_CFLAGS@
 libscim_candidates_kimpanel@SCIM_EPOCH@_la_LDFLAGS  = \
-			  -version-info $(SCIM_CURRENT):$(SCIM_REVISION):$(SCIM_AGE) \
+			  -avoid-version \
 			  -export-dynamic \
 			  @LIBTOOL_EXPORT_OPTIONS@ \
 			  @LTLIBINTL@ \
@@ -105,3 +108,7 @@ libscim_candidates_wayland_la_CPPFLAGS = $(AM_CPPFLAGS) @WAYLAND_CFLAGS@ \
 libscim_candidates_wayland_la_LIBADD   = libscim-candidates@SCIM_EPOCH@.la \
 					 @CAIRO_LIBS@ @WAYLAND_LIBS@
 endif
+
+noarchive_LIBS		= $(scimlibexec_LTLIBRARIES)
+noarchive_DIR		= $(scimlibexecdir)
+include $(top_srcdir)/shared-lib.am

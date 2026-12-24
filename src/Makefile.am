@@ -158,3 +158,7 @@ scim_helper_manager_SOURCES 	= scim_helper_manager_server.cpp
 scim_helper_manager_LDADD	= libscim@SCIM_EPOCH@.la
 scim_helper_manager_LDFLAGS	= @LTLIBINTL@
 
+
+noarchive_LIBS		= $(lib_LTLIBRARIES)
+noarchive_DIR		= $(libdir)
+include $(top_srcdir)/shared-lib.am

@@ -245,8 +245,12 @@ headers use C++17 features, and scim.pc does not add the flag for them.
 
 libscim-candidates-1.0, libscim-candidates-x11-1.0 and
 libscim-candidates-kimpanel-1.0 are private runtime libraries shared by the IM
-modules and the panel.  They install no headers or pkg-config file, so ship
-them with the runtime package; their .so symlinks and .la files can be dropped.
+modules, the frontends and the setup.  They are installed unversioned in
+$(libdir)/scim-1.0, with no headers or pkg-config file, and whatever links
+them finds them through its RUNPATH; ship them with the runtime package.
+
+No libtool archives (.la) are installed: engines link libscim through
+pkg-config, and modules are opened with dlopen(3).
 
 SCIM ships an XDG autostart entry (scim.desktop) that runs `scim -d`, which
 works on any desktop with XDG autostart support.  Keep it, or start the daemon

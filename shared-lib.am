@@ -1,0 +1,32 @@
+# Install rules shared by every directory that ships a shared library.
+#
+# Include this after setting noarchive_LIBS (the libraries) and noarchive_DIR
+# (where they are installed), both of which must name an exec directory:
+#
+#   noarchive_LIBS	= $(lib_LTLIBRARIES)
+#   noarchive_DIR	= $(libdir)
+#   include $(top_srcdir)/shared-lib.am
+#
+# Engines and other consumers link these libraries through pkg-config, and
+# SCIM's own modules are linked in-tree, so the libtool archives (.la) would
+# only drag their dependency_libs into every program that does link through
+# libtool. They are dropped after the install, as dlopen-module.am does for
+# modules.
+#
+# The uninstall rule is libtool's and reads the installed .la, so it removes
+# nothing once that file is gone. The files to remove are read from the .la in
+# the build tree instead, so another soname of the same library stays put.
+
+install-exec-hook:
+	for la in $(noarchive_LIBS); do \
+	  rm -f "$(DESTDIR)$(noarchive_DIR)/$$la"; \
+	done
+
+uninstall-hook:
+	for la in $(noarchive_LIBS); do \
+	  names=`sed -n "s/^library_names='\(.*\)'$$/\1/p" "$$la" 2>/dev/null`; \
+	  test -n "$$names" || names="$${la%.la}.so"; \
+	  for so in $$names; do \
+	    rm -f "$(DESTDIR)$(noarchive_DIR)/$$so"; \
+	  done; \
+	done

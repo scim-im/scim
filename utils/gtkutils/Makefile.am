@@ -44,3 +44,7 @@ libscim_gtkutils@SCIM_EPOCH@_la_LDFLAGS= -version-info $(SCIM_CURRENT):$(SCIM_RE
 				  @GTK_LIBS@
 
 libscim_gtkutils@SCIM_EPOCH@_la_LIBADD= $(top_builddir)/src/libscim@SCIM_EPOCH@.la
+
+noarchive_LIBS		= $(lib_LTLIBRARIES)
+noarchive_DIR		= $(libdir)
+include $(top_srcdir)/shared-lib.am
