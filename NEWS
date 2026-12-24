@@ -1,3 +1,15 @@
+2026-12-25 Tz-Huan Huang <tzhuan@gmail.com> 1.5.1 bugfix
+* scim-setup: reloading the config (or Restore) no longer clears the
+  FrontEnd hotkeys
+* the config, state and global files are written atomically, so a full
+  disk or a crash can no longer truncate them
+* the candidates libraries are private, installed unversioned in
+  $libdir/scim-1.0
+* no libtool archives (.la) are installed
+* scim-config-agent --set and --del fail when the config cannot be saved
+* builds with GCC 15 (C23)
+* new Georgian translation (ka)
+
 2026-12-22 Tz-Huan Huang <tzhuan@gmail.com> 1.5.0
 * libscim: C++17, dlopen(3) modules, XDG base directories, per-session
   panel socket; ABI break (libscim-1.0.so.11, modules under 1.5.0/)

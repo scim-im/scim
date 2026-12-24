@@ -1,6 +1,6 @@
 # Process this file with autoconf to produce a configure script
 AC_PREREQ([2.71])
-AC_INIT([scim],[1.5.0],[https://github.com/scim-im/scim])
+AC_INIT([scim],[1.5.1],[https://github.com/scim-im/scim])
 AC_CONFIG_SRCDIR([src/scim.h])
 AC_CONFIG_MACRO_DIRS([m4])
 
@@ -11,7 +11,7 @@ AC_CONFIG_MACRO_DIRS([m4])
 
 SCIM_MAJOR_VERSION=1
 SCIM_MINOR_VERSION=5
-SCIM_MICRO_VERSION=0
+SCIM_MICRO_VERSION=1
 
 SCIM_VERSION=$SCIM_MAJOR_VERSION.$SCIM_MINOR_VERSION.$SCIM_MICRO_VERSION
 
@@ -24,7 +24,7 @@ AC_SUBST(SCIM_VERSION)
 SCIM_CURRENT=11
 
 # increment any time the source changes; set to 0 if you increment CURRENT
-SCIM_REVISION=0
+SCIM_REVISION=1
 
 # increment if any interfaces have been added; set to 0
 # if any interfaces have been removed. removal has 
