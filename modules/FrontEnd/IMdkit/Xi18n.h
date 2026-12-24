@@ -29,8 +29,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  
 ******************************************************************/
 
-#ifndef _Xi18n_h
-#define _Xi18n_h
+#pragma once
 #include <X11/Xlib.h>
 #include <X11/Xfuncs.h>
 #include <X11/Xos.h>
@@ -69,11 +68,13 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #define I18N_SET	1
 #define I18N_GET	2
 
-typedef struct
+struct _Xi18nCore;
+
+typedef struct _TransportSW
 {
     char        *transportname;
     int         namelen;
-    Bool        (*checkAddr) ();
+    Bool        (*checkAddr) (struct _Xi18nCore *, struct _TransportSW *, char *);
 } TransportSW;
 
 typedef struct _XIMPending
@@ -515,6 +516,4 @@ typedef struct _Xi18nCore
     Xi18nAddressRec address;
     Xi18nMethodsRec methods;
 } Xi18nCore;
-
-#endif
 
