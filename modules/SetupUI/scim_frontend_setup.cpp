@@ -421,9 +421,11 @@ setup_widget_value ()
 {
     for (int i = 0; __config_keyboards [i].key; ++ i) {
         if (__config_keyboards [i].entry) {
+            // GTK 4 emits "changed" mid-update and the handler rewrites
+            // the source string, so pass a copy.
+            const String text = __config_keyboards [i].data;
             gtk_editable_set_text (
-                GTK_EDITABLE (__config_keyboards [i].entry),
-                __config_keyboards [i].data.c_str ());
+                GTK_EDITABLE (__config_keyboards [i].entry), text.c_str ());
         }
     }
 
