@@ -30,8 +30,11 @@
 
 namespace scim {
 
-ConfigPointer _scim_default_config (0);
+// The module must be defined before the config it creates: globals are
+// destroyed in reverse order, and the config's code lives in the module, so
+// the config has to be released before the module is unloaded at exit.
 ConfigModule _scim_default_config_module;
+ConfigPointer _scim_default_config (0);
 
 static ConfigPointer
 _create_config (const String &default_module)
