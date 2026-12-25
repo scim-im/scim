@@ -66,15 +66,23 @@ struct ModuleRegistryEntry
     unsigned int   refcount;
 };
 
-static std::vector <ModuleRegistryEntry> _scim_modules;
+// Never freed: Module objects with static storage (e.g. the default config
+// module) unload at exit, possibly after this file's statics are destroyed.
+static std::vector <ModuleRegistryEntry> &
+_scim_module_registry ()
+{
+    static std::vector <ModuleRegistryEntry> *modules =
+        new std::vector <ModuleRegistryEntry>;
+    return *modules;
+}
 
 // The init function is unique per module, so it identifies one.
 static std::vector <ModuleRegistryEntry>::iterator
 _scim_find_module (ModuleInitFunc init)
 {
-    std::vector <ModuleRegistryEntry>::iterator it = _scim_modules.begin ();
+    std::vector <ModuleRegistryEntry>::iterator it = _scim_module_registry ().begin ();
 
-    for (; it != _scim_modules.end (); ++it)
+    for (; it != _scim_module_registry ().end (); ++it)
         if (it->init == init)
             break;
 
@@ -302,7 +310,7 @@ Module::load (const String &name, const String &type)
     // own initializer has to be held back, having already run for this module.
     std::vector <ModuleRegistryEntry>::iterator holder = _scim_find_module (new_init);
 
-    if (holder != _scim_modules.end ()) {
+    if (holder != _scim_module_registry ().end ()) {
         ++(holder->refcount);
         return true;
     }
@@ -312,7 +320,7 @@ Module::load (const String &name, const String &type)
     entry.init     = new_init;
     entry.refcount = 1;
 
-    _scim_modules.push_back (entry);
+    _scim_module_registry ().push_back (entry);
 
     try {
         m_impl->init ();
@@ -337,12 +345,12 @@ Module::unload ()
 
     bool last_holder = true;
 
-    if (it != _scim_modules.end ()) {
+    if (it != _scim_module_registry ().end ()) {
         if (it->refcount > 1) {
             --(it->refcount);
             last_holder = false;
         } else {
-            _scim_modules.erase (it);
+            _scim_module_registry ().erase (it);
         }
     }
 
