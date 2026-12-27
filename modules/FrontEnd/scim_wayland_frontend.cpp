@@ -1841,9 +1841,6 @@ WaylandFrontEnd::wayland_key_to_scim (uint32_t key, uint32_t state) const
     if (xkb_state_mod_name_is_active (m_xkb_state, XKB_MOD_NAME_LOGO,
                                       XKB_STATE_MODS_EFFECTIVE) > 0)
         mask |= SCIM_KEY_SuperMask;
-    if (xkb_state_mod_name_is_active (m_xkb_state, XKB_MOD_NAME_NUM,
-                                      XKB_STATE_MODS_EFFECTIVE) > 0)
-        mask |= SCIM_KEY_NumLockMask;
 
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
         mask |= SCIM_KEY_ReleaseMask;

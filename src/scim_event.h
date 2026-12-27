@@ -27,8 +27,7 @@
  * $Id: scim_event.h,v 1.26.2.1 2007/04/11 15:24:10 suzhe Exp $
  */
 
-#ifndef __SCIM_EVENT_H
-#define __SCIM_EVENT_H
+#pragma once
 
 namespace scim {
 
@@ -57,7 +56,7 @@ enum KeyMask
     SCIM_KEY_MetaMask       = (1<<4),       /**< The Meta key is pressed down */
     SCIM_KEY_SuperMask      = (1<<5),       /**< The Super key is pressed down */
     SCIM_KEY_HyperMask      = (1<<6),       /**< The Hyper key is pressed down */
-    SCIM_KEY_NumLockMask    = (1<<7),       /**< The NumLock key is pressed down */
+    SCIM_KEY_NumLockMask    = (1<<7),       /**< NumLock is on. The bundled FrontEnds never report it: the keysym already reflects NumLock (KP_1 vs KP_End) */
 
     SCIM_KEY_LockMask       = SCIM_KEY_CapsLockMask, /**< For backward API compatibility, do not use it in new code */
     SCIM_KEY_Mod1Mask       = SCIM_KEY_AltMask,      /**< For backward API compatibility, do not use it in new code */
@@ -2201,7 +2200,11 @@ struct KeyEvent
     bool is_hyper_down () const { return (mask & SCIM_KEY_HyperMask) != 0; }
 
     /**
-     * @brief Check if the num lock key is pressed down.
+     * @brief Check if NumLock is on.
+     *
+     * The bundled FrontEnds and IM modules do not report NumLock, because
+     * the key code already reflects it (SCIM_KEY_KP_1 vs SCIM_KEY_KP_End),
+     * so this returns false for the keys an IMEngine receives from them.
      */
     bool is_num_lock_down () const { return (mask & SCIM_KEY_NumLockMask) != 0; }
 
@@ -2297,8 +2300,6 @@ struct KeyEvent
 /** @} */
 
 } // namespace scim
-
-#endif //__SCIM_EVENT_H
 
 /*
 vi:ts=4:nowrap:ai:expandtab

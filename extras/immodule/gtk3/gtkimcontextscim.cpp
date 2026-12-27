@@ -1524,7 +1524,7 @@ x11_display_for (const GtkIMContextSCIM *ic)
 // GDK's own modifier state, for a display that is not X11. GDK resolves the
 // virtual modifiers itself there, so read those rather than raw Mod bits.
 static uint16
-gdk_state_to_scim_mask (const GtkIMContextSCIM *ic, guint state)
+gdk_state_to_scim_mask (guint state)
 {
     uint16 mask = 0;
 
@@ -1535,12 +1535,6 @@ gdk_state_to_scim_mask (const GtkIMContextSCIM *ic, guint state)
     if (state & GDK_META_MASK)    mask |= SCIM_KEY_MetaMask;
     if (state & GDK_SUPER_MASK)   mask |= SCIM_KEY_SuperMask;
     if (state & GDK_HYPER_MASK)   mask |= SCIM_KEY_HyperMask;
-
-    GdkDisplay *display = (ic && ic->impl && ic->impl->client_window)
-                          ? gdk_window_get_display (ic->impl->client_window)
-                          : gdk_display_get_default ();
-    if (display && gdk_keymap_get_num_lock_state (gdk_keymap_get_for_display (display)))
-        mask |= SCIM_KEY_NumLockMask;
 
     return mask;
 }
@@ -1586,7 +1580,7 @@ keyevent_gdk_to_scim (const GtkIMContextSCIM *ic, const GdkEventKey &gdkevent)
         }
     } else
 #endif
-        key.mask = gdk_state_to_scim_mask (ic, gdkevent.state);
+        key.mask = gdk_state_to_scim_mask (gdkevent.state);
 
     if (gdkevent.type == GDK_KEY_RELEASE) key.mask |= SCIM_KEY_ReleaseMask;
 
@@ -2148,6 +2142,9 @@ reload_config_callback (const ConfigPointer &config)
 
     _valid_key_mask = (key.mask > 0)?(key.mask):0xFFFF;
     _valid_key_mask |= SCIM_KEY_ReleaseMask;
+    // NumLock is already reflected in the keysym (KP_1 vs KP_End); engines and
+    // hotkeys compare masks exactly, so never let it through.
+    _valid_key_mask &= ~SCIM_KEY_NumLockMask;
     // Special treatment for two backslash keys on jp106 keyboard.
     _valid_key_mask |= SCIM_KEY_QuirkKanaRoMask;
 

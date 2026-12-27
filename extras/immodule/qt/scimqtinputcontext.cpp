@@ -1629,7 +1629,6 @@ static KeyEvent keyevent_qt_to_scim (const QKeyEvent *qe)
     if (mods & Qt::ControlModifier) key.mask |= SCIM_KEY_ControlMask;
     if (mods & Qt::AltModifier)     key.mask |= SCIM_KEY_AltMask;
     if (mods & Qt::MetaModifier)    key.mask |= SCIM_KEY_MetaMask;
-    if (mods & Qt::KeypadModifier)  key.mask |= SCIM_KEY_NumLockMask;
 
     // Qt has no CapsLock modifier. The native state has it: on xcb it is the X
     // event state, on Wayland xkbcommon's modifier mask, and in both Lock is

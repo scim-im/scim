@@ -92,9 +92,10 @@ static Pointer <IBusFrontEnd> _scim_frontend (0);
 
 // How ibus modifier state maps onto scim's key mask.
 //
-// NumLock is Mod2 on every standard X/XKB setup, and the default the X11 code
-// assumes until it reads the real modifier map -- which an ibus engine cannot.
-// Mod5 is usually ISO_Level3 (AltGr) and scim has no bit for it.
+// NumLock (Mod2) and ISO_Level3/AltGr (usually Mod5) are left out on purpose:
+// the keyval already reflects them (KP_1 vs KP_End), and scim engines and
+// hotkeys compare masks exactly, so a latched NumLock would make them reject
+// every key.  Forwarded keys go back with the original ibus state.
 static const struct {
     guint  ibus;
     uint16 scim;
@@ -104,7 +105,6 @@ static const struct {
     { IBUS_CONTROL_MASK, SCIM_KEY_ControlMask  },
     { IBUS_MOD1_MASK,    SCIM_KEY_AltMask      },
     { IBUS_MOD4_MASK,    SCIM_KEY_SuperMask    },
-    { IBUS_MOD2_MASK,    SCIM_KEY_NumLockMask  },
     { IBUS_RELEASE_MASK, SCIM_KEY_ReleaseMask  },
 };
 

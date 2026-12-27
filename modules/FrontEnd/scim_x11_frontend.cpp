@@ -2372,6 +2372,9 @@ X11FrontEnd::reload_config_callback (const ConfigPointer &config)
 
     m_valid_key_mask = (key.mask > 0) ? key.mask : 0xFFFF;
     m_valid_key_mask |= SCIM_KEY_ReleaseMask;
+    // NumLock is already reflected in the keysym (KP_1 vs KP_End); engines and
+    // hotkeys compare masks exactly, so never let it through.
+    m_valid_key_mask &= ~SCIM_KEY_NumLockMask;
     // Special treatment for two backslash keys on jp106 keyboard.
     m_valid_key_mask |= SCIM_KEY_QuirkKanaRoMask;
 

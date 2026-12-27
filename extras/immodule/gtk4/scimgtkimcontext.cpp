@@ -1591,10 +1591,6 @@ keyevent_gdk_to_scim (const GtkIMContextSCIM *ic, GdkEvent *gdkevent)
     if (state & GDK_SUPER_MASK)   key.mask |= SCIM_KEY_SuperMask;
     if (state & GDK_HYPER_MASK)   key.mask |= SCIM_KEY_HyperMask;
 
-    GdkDevice *device = gdk_event_get_device (gdkevent);
-    if (device && gdk_device_get_num_lock_state (device))
-        key.mask |= SCIM_KEY_NumLockMask;
-
     if (gdk_event_get_event_type (gdkevent) == GDK_KEY_RELEASE)
         key.mask |= SCIM_KEY_ReleaseMask;
 

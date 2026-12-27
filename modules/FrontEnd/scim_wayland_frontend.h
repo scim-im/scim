@@ -111,10 +111,10 @@ class WaylandFrontEnd : public FrontEndBase
     FrontEndHotkeyMatcher   m_frontend_hotkey_matcher;
     IMEngineHotkeyMatcher   m_imengine_hotkey_matcher;
 
-    // Modifier bits that may take part in matching. Everything else (NumLock,
-    // Super, ...) is masked off the KeyEvent first, or a hotkey configured as
+    // Modifier bits that may take part in matching. Everything else (Super,
+    // ...) is masked off the KeyEvent first, or a hotkey configured as
     // "Control+space" would never match while an unrelated modifier happened to
-    // be latched. x11.so does the same.
+    // be latched. x11.so does the same. NumLock is never reported at all.
     uint16          m_valid_key_mask;
 
     // Wayland globals.

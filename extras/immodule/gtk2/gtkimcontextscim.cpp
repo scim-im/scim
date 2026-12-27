@@ -1068,7 +1068,6 @@ keyevent_gdk_to_scim (const GtkIMContextSCIM *ic, const GdkEventKey &gdkevent)
     if (gdkevent.state & GDK_LOCK_MASK) key.mask |=SCIM_KEY_CapsLockMask;
     if (gdkevent.state & GDK_CONTROL_MASK) key.mask |=SCIM_KEY_ControlMask;
     if (gdkevent.state & GDK_MOD1_MASK) key.mask |=SCIM_KEY_AltMask;
-    if (gdkevent.state & GDK_MOD2_MASK) key.mask |=SCIM_KEY_NumLockMask;
 #endif
 
     if (gdkevent.type == GDK_KEY_RELEASE) key.mask |= SCIM_KEY_ReleaseMask;
@@ -1663,6 +1662,9 @@ reload_config_callback (const ConfigPointer &config)
 
     _valid_key_mask = (key.mask > 0)?(key.mask):0xFFFF;
     _valid_key_mask |= SCIM_KEY_ReleaseMask;
+    // NumLock is already reflected in the keysym (KP_1 vs KP_End); engines and
+    // hotkeys compare masks exactly, so never let it through.
+    _valid_key_mask &= ~SCIM_KEY_NumLockMask;
     // Special treatment for two backslash keys on jp106 keyboard.
     _valid_key_mask |= SCIM_KEY_QuirkKanaRoMask;
 
