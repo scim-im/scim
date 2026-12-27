@@ -1,3 +1,7 @@
+2026-12-27 Tz-Huan Huang <tzhuan@gmail.com> 1.5.3 bugfix
+* input methods no longer ignore keys while NumLock is on (under IBus,
+  table input methods typed Latin letters instead)
+
 2026-12-27 Tz-Huan Huang <tzhuan@gmail.com> 1.5.2 bugfix
 * fix a crash at exit in programs that use the default config
 
