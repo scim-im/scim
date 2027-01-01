@@ -668,6 +668,26 @@ AC_ARG_WITH([ibus-component-dir],
 		[Select IBus component dir])],
 	[IBUS_COMPONENT_DIR=$with_ibus_component_dir])
 
+# Where the X11 FrontEnd looks for the UTF-8 locales to offer to XIM clients:
+# glibc's list of supported locales, then the locale directories of the BSDs.
+# Neither has to exist; a built-in list is used then.
+SCIM_LOCALE_LIST_FILE=/usr/share/i18n/SUPPORTED
+AC_ARG_WITH([locale-list],
+	[AS_HELP_STRING([--with-locale-list=file],
+		[Select the list of supported locales (default: /usr/share/i18n/SUPPORTED)])],
+	[SCIM_LOCALE_LIST_FILE=$with_locale_list])
+AC_DEFINE_UNQUOTED(SCIM_LOCALE_LIST_FILE, "$SCIM_LOCALE_LIST_FILE",
+	[The list of supported locales, one "name charset" pair per line.])
+
+# Not --localedir: that is where SCIM installs its own message catalogs.
+SCIM_SYSTEM_LOCALE_DIR=/usr/share/locale
+AC_ARG_WITH([system-locale-dir],
+	[AS_HELP_STRING([--with-system-locale-dir=dir],
+		[Select the directory of installed locales (default: /usr/share/locale)])],
+	[SCIM_SYSTEM_LOCALE_DIR=$with_system_locale_dir])
+AC_DEFINE_UNQUOTED(SCIM_SYSTEM_LOCALE_DIR, "$SCIM_SYSTEM_LOCALE_DIR",
+	[The directory holding one subdirectory per installed locale.])
+
 # Checks for X11 header files.  Kept here, after the switches and before the
 # first use of have_x, so --disable-frontend-x11 can behave exactly as if X11
 # were absent while an explicit --enable-frontend-x11 without it is an error.
@@ -1306,4 +1326,7 @@ Install paths:
   IBus component dir       $IBUS_COMPONENT_DIR
   QT5 moc program          $QT5_MOC
   QT6 moc program          $QT6_MOC
+Read at run time:
+  Locale list file         $SCIM_LOCALE_LIST_FILE
+  System locale dir        $SCIM_SYSTEM_LOCALE_DIR
 ])

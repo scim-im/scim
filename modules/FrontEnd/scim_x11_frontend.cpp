@@ -44,6 +44,7 @@
 #include <sys/timerfd.h>
 #include <unistd.h>
 #include <errno.h>
+#include <strings.h>
 #include <X11/Xproto.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
@@ -57,6 +58,7 @@
 #include "scim_x11_ic.h"
 #include "scim_x11_frontend.h"
 #include "scim_x11_utils.h"
+#include "scim_x11_locales.h"
 
 #define scim_module_init x11_LTX_scim_module_init
 #define scim_module_exit x11_LTX_scim_module_exit
@@ -671,24 +673,65 @@ X11FrontEnd::run ()
     }
 }
 
+// Keep the names that this system and Xlib support, without duplicates.
+// The caller restores LC_CTYPE.
+static String
+filter_locales (const std::vector <String> &locales)
+{
+    std::vector <String> supported;
+
+    for (size_t i = 0; i < locales.size (); ++i) {
+        bool dup = false;
+
+        for (size_t j = 0; j < supported.size () && !dup; ++j)
+            dup = strcasecmp (supported [j].c_str (), locales [i].c_str ()) == 0;
+
+        if (!dup && setlocale (LC_CTYPE, locales [i].c_str ()) && XSupportsLocale ())
+            supported.push_back (locales [i]);
+    }
+
+    return scim_combine_string_list (supported, ',');
+}
+
+// IMdkit answers a LOCALES request with "@locale=<list>" in a 4096-byte
+// buffer (ReturnSelectionNotify () in IMdkit/i18nMethod.c) and cuts off
+// anything longer.  (Overridable only to test the fallback.)
+#ifndef SCIM_X11_MAX_LOCALES_LENGTH
+#define SCIM_X11_MAX_LOCALES_LENGTH (4096 - sizeof ("@locale="))
+#endif
+
 String
 X11FrontEnd::get_supported_locales (void)
 {
-    std::vector <String> all_locales;
-    std::vector <String> supported_locales;
+    std::vector <String> locales;
 
-    scim_split_string_list (all_locales, get_all_locales (), ',');
+    // The IMEngines' locales and /SupportedUnicodeLocales.
+    scim_split_string_list (locales, get_all_locales (), ',');
 
     String last = String (setlocale (LC_CTYPE, 0));
 
-    for (size_t i = 0; i < all_locales.size (); ++i) {
-        if (setlocale (LC_CTYPE, all_locales [i].c_str ()) && XSupportsLocale ())
-            supported_locales.push_back (all_locales [i]);
+    // Our own locale: clients started in the same session use it too.
+    String own = x11_normalize_utf8_locale (last,
+                     scim_get_locale_encoding (last) == "UTF-8");
+    if (own.length ())
+        locales.push_back (own);
+
+    // Any UTF-8 locale works with every IMEngine, so also offer all UTF-8
+    // locales of this system.  If that does not fit, offer only the above.
+    std::vector <String> all = locales;
+    x11_get_utf8_locale_candidates (all);
+
+    String result = filter_locales (all);
+
+    if (result.length () > SCIM_X11_MAX_LOCALES_LENGTH) {
+        SCIM_DEBUG_FRONTEND (1) << "Too many UTF-8 locales for XIM ("
+            << result.length () << " bytes), offering only the IMEngine and own locales.\n";
+        result = filter_locales (locales);
     }
 
     setlocale (LC_CTYPE, last.c_str ());
 
-    return scim_combine_string_list (supported_locales, ',');
+    return result;
 }
 
 int

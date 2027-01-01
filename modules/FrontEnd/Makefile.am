@@ -17,7 +17,8 @@
 
 MAINTAINERCLEANFILES	= Makefile.in
 CLEANFILES		= *.bak
-EXTRA_DIST		= scim.xml.in
+EXTRA_DIST		= scim.xml.in \
+			  gen_x11_locale_list.sh
 
 # IBus component manifest: fill in the installed scim path and version, then
 # install into ibus-daemon's component directory.
@@ -89,6 +90,8 @@ CONFIG_FRONTEND_IBUSSYNC_MODULE	= ibussync.la
 endif
 
 noinst_HEADERS		= scim_x11_ic.h \
+			  scim_x11_locales.h \
+			  scim_x11_locale_list.h \
 		  	  scim_x11_frontend.h \
 			  scim_socket_frontend.h \
 			  scim_wayland_frontend.h \
@@ -104,7 +107,8 @@ module_LTLIBRARIES	= $(CONFIG_FRONTEND_X11_MODULE) \
 		     	  $(CONFIG_FRONTEND_IBUSSYNC_MODULE)
 
 x11_la_SOURCES 		= scim_x11_frontend.cpp \
-			  scim_x11_ic.cpp
+			  scim_x11_ic.cpp \
+			  scim_x11_locales.cpp
 
 x11_la_CFLAGS		= @X_CFLAGS@ $(CANDIDATES_CFLAGS) $(KIMPANEL_CFLAGS)
 

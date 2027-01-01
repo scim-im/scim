@@ -172,6 +172,11 @@ XIM, Qt dropped it in Qt5, and a Qt application therefore has no way to reach
 SCIM without QT_IM_MODULE.  GTK2 picks its input module from the locale and will
 not choose XIM in a latin one, so it needs the variable as well.
 
+An XIM application can use SCIM in any standard UTF-8 locale installed on the
+system.  SCIM looks for them when it starts, so restart it after generating a
+new locale; one it still misses can be added to /SupportedUnicodeLocales in
+/etc/scim/global.
+
 On KDE Plasma, the "Input Method Panel" applet -- kimpanel -- lets Plasma draw
 the candidate window instead of SCIM, and SCIM uses it whenever it is there,
 adding or removing the applet taking effect as you do it.  One thing differs
